@@ -29,7 +29,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 
 - Both processes run under `launchd`. State and logs are in `~/.agent/` (mode 700).
 - The model has no write tools. It has `propose_*` tools, which make a numbered request. Code, not the model, reads `yes 12` from my text.
-- SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load.
+- SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load. **One exception:** `connector.py` reads mail in a separate session. Code there permits only the exact `search_threads` or `get_thread` call that it asked for, and denies all others. Mail.app scripting is too slow for a large Gmail inbox.
 - The core refuses to start if `ANTHROPIC_API_KEY` is set.
 - AppleScript gets text as arguments (`on run argv`), never inside the script source.
 - Python 3.12 with `uv`. Standard library first (`sqlite3`).
@@ -49,7 +49,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 |---|---|---|
 | Files, `~/AgentFiles` only | list, read, search | create, edit |
 | Calendar (Gmail + UCSD) | events | create, edit (no invitees) |
-| Mail (Gmail + UCSD, through Mail.app) | search, read | save draft, send |
+| Mail (Gmail + UCSD). Read: Gmail connectors. Send: Mail.app | search, read | save draft, send |
 
 - Request states: `pending → executing → done | failed | unknown`. Also `expired` (24 h) and `rejected` (`no 12`).
 - Numbers are never used again. Each `yes N` works one time.
@@ -132,4 +132,4 @@ Group chats, other people's chats, attachments, delete, shell, web browsing, wea
 ## 13. Open checks
 - Phase 7: Which self-chat row to use. Which process needs Full Disk Access.
 - Phase 2: Does the SDK work with the plan token and `setting_sources=[]` on this Mac.
-- Phase 3: Can Mail.app add the UCSD account. Calendar uses EventKit through `osascript`, because AppleScript does not expand repeated events. Check that macOS gives it access under `launchd`.
+- Phase 3: Calendar uses EventKit through `osascript`, because AppleScript does not expand repeated events. Check that macOS gives it access under `launchd`.

@@ -68,13 +68,13 @@ def build(ctx: Context) -> list:
     async def _(query):
         return files.search(query)
 
-    @add("search_mail", "Search recent inbox mail (Gmail and UCSD) by words in the sender or subject. "
-         "An empty query gives the newest mail.",
-         _schema({}, {"query": _str("Words"), "unread_only": {"type": "boolean"}}), "email")
+    @add("search_mail", "Search mail in both accounts (Gmail and UCSD) with Gmail search syntax, for example "
+         "from:ann newer_than:7d. An empty query gives the newest inbox mail.",
+         _schema({}, {"query": _str("Gmail search"), "unread_only": {"type": "boolean"}}), "email")
     async def _(query="", unread_only=False):
         return await asyncio.to_thread(ctx.mail.search, query, unread_only)
 
-    @add("read_mail", "Read one email. Get the id from search_mail.",
+    @add("read_mail", "Read one email thread. Get the id from search_mail.",
          _schema({"message_id": _str("Message id")}), "email")
     async def _(message_id):
         return await asyncio.to_thread(ctx.mail.read, message_id)
@@ -129,14 +129,18 @@ def build(ctx: Context) -> list:
     addresses = {"type": "array", "items": {"type": "string"}, "description": "Email addresses only"}
     message = _schema({"to": addresses, "subject": _str("Subject"), "body": _str("Full plain text")},
                       {"cc": addresses, "bcc": addresses,
-                       "from_address": _str("One of the user's own addresses. Empty: default account")})
+                       "from_address": _str("The user's account: gmail.com or ucsd.edu. Empty: Gmail")})
+
+    async def email(fields):
+        sender = await asyncio.to_thread(ctx.mail.sender, fields.pop("from_address", ""))
+        return approvals.message(**fields, from_address=sender)
 
     @add("propose_draft", "Ask the user to approve an email draft. It is saved, not sent.", message)
     async def _(**fields):
-        return propose("save_draft", approvals.message(**fields))
+        return propose("save_draft", await email(fields))
 
     @add("propose_send", "Ask the user to approve and send an email.", message)
     async def _(**fields):
-        return propose("send_mail", approvals.message(**fields))
+        return propose("send_mail", await email(fields))
 
     return tools

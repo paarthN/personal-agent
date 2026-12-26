@@ -69,10 +69,10 @@ def event_edit(event_id: str, old: dict, changes: dict) -> dict:
     return {"id": event_id, "old": before, "new": after}
 
 
-def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), from_address: str = "") -> dict:
+def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), *, from_address: str) -> dict:
     if not to:
         raise UserError("The email needs a recipient.")
-    for a in [*to, *cc, *bcc, *([from_address] if from_address else [])]:
+    for a in [*to, *cc, *bcc, from_address]:
         if not ADDRESS.fullmatch(a):
             raise UserError(f"This is not a valid email address: {a[:100]!r}")
     return {"from": from_address, "to": list(to), "cc": list(cc), "bcc": list(bcc),
@@ -97,7 +97,7 @@ def describe(kind: str, p: dict) -> str:
     if kind == "edit_event":
         return f"CHANGE EVENT\nOld: {_event_text(p['old'])}\nNew: {_event_text(p['new'])}"
     title = {"save_draft": "SAVE DRAFT (not sent)", "send_mail": "SEND EMAIL"}[kind]
-    return (f"{title}\nFrom: {p['from'] or 'default account'}\nTo: {', '.join(p['to'])}"
+    return (f"{title}\nFrom: {p['from']}\nTo: {', '.join(p['to'])}"
             f"\nCc: {', '.join(p['cc']) or '-'}\nBcc: {', '.join(p['bcc']) or '-'}"
             f"\nSubject: {p['subject']}\n---\n{p['body']}\n---")
 

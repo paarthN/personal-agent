@@ -47,7 +47,7 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
     except UserError as e:
         events = [f"- Not available: {e}"]
     try:
-        unread = await asyncio.to_thread(ctx.mail.search, "", True)
+        unread = await asyncio.to_thread(ctx.mail.search, "in:inbox newer_than:3d", True)
         mails = [f"- {m['from'].split(' <')[0]}: {m['subject']}" for m in await pick(unread, now, run)]
         mails = mails or ["- None"]
     except UserError as e:

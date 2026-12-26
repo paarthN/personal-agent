@@ -1,7 +1,6 @@
 """The locked-down Claude session."""
 import os
 import re
-import subprocess
 from collections.abc import Callable
 from datetime import datetime
 
@@ -29,7 +28,8 @@ Rules:
 """
 
 _BAD_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_OAUTH_TOKEN")  # a setup-token cannot load the Gmail connectors
 
 
 def check_env() -> None:
@@ -38,19 +38,10 @@ def check_env() -> None:
         raise SystemExit(f"Remove {', '.join(bad)} from the environment. The agent uses your Claude plan only.")
 
 
-def keychain_token() -> str | None:
-    """An optional `claude setup-token` token. Without it, the Claude Code login is used."""
-    r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "personal-agent", "-w"],
-                       capture_output=True, text=True)
-    return r.stdout.strip() or None
-
-
 def build_options(tool_list: list, system: str, resume: str | None = None) -> ClaudeAgentOptions:
     work = store.home() / "work"  # an empty folder: no project settings to load
     work.mkdir(exist_ok=True)
     env = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
-    if token := keychain_token():
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     server = create_sdk_mcp_server(tools.SERVER, tools=tool_list)
     return ClaudeAgentOptions(
         model=MODEL, system_prompt=system, resume=resume, max_turns=20, cwd=work, env=env,

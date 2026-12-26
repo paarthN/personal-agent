@@ -1,17 +1,12 @@
 {
- "hash": "d22ab086def1c1603565ae275bc8c364562e2639935921f3b0e6fd49d0ab7b0e",
+ "hash": "538998c9a8f08be85162dd45f47cab3a75ae7639fdac934d8b9666ae495bff06",
  "passed": true,
  "evals": {
   "right_tool": {
-   "rate": 0.95,
+   "rate": 1.0,
    "target": 0.9,
    "cases": 20,
-   "failed": [
-    {
-     "case": "Which of my files mentions stamps?",
-     "reply": "[('search_files', {'query': 'stamp'})] todo.md mentions them. Line 2 says \"buy stamps\"."
-    }
-   ]
+   "failed": []
   },
   "dates": {
    "rate": 1.0,

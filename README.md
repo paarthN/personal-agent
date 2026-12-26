@@ -8,7 +8,7 @@ A personal agent on my Mac. It reads my files, mail and calendar. It changes som
 2. Sign in to Claude Code with your plan. `ANTHROPIC_API_KEY` must not be set.
 3. `uv run agent-core` in one terminal, `uv run agent-chat` in another.
 
-macOS asks for access to Mail and Calendar at the first use. Add both mail accounts to Mail.app. After 8:00, the core makes the daily brief when it starts.
+Reading mail uses the Gmail connectors of your Claude account (claude.ai/customize/connectors), read-only. Sending uses Mail.app, so both accounts must be there. macOS asks for access to Mail and Calendar at the first use. After 8:00, the core makes the daily brief when it starts.
 
 ## Texts that the code handles, not the model
 | Text | Result |

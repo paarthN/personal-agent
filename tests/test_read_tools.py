@@ -25,37 +25,29 @@ def test_paths_outside_are_rejected(tmp_path):
     assert files.list_files() == ["ok.txt"] and files.search("canary") == []
 
 
-def test_mail_rows_and_filter(monkeypatch):
-    rows = ["G\x1f1\x1f2026-12-24T09:00:00\x1ftrue\x1fAnn <a@x.com>\x1fLunch\x1e",
-            "UCSD\x1f7\x1f2026-12-25T09:00:00\x1ffalse\x1fDean <d@ucsd.edu>\x1fExam room\x1e"]
-    monkeypatch.setattr(mail, "osascript", lambda *a: "".join(rows))
-    assert [m["id"] for m in mail.search()] == ["UCSD|7", "G|1"]
-    assert [m["id"] for m in mail.search(unread_only=True)] == ["UCSD|7"]
-    assert [m["subject"] for m in mail.search("ann lunch")] == ["Lunch"]
-
-
 def test_data_stays_in_argv(monkeypatch):
     seen = []
 
     def run(cmd, input, **kw):
         seen.append((cmd, input))
-        return SimpleNamespace(returncode=0, stdout="d\x1fs\x1ft\x1fsub\x1fbody\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
     monkeypatch.setattr(osa.subprocess, "run", run)
-    hostile = '" & (do shell script "id") & "|5'
-    assert mail.read(hostile)["body"] == "body"
+    hostile = '" & (do shell script "id") & "'
+    mail.write("draft", {"from": "me@x.com", "to": [], "cc": [], "bcc": [], "subject": hostile, "body": hostile})
     cmd, script = seen[0]
-    assert cmd[-2:] == [hostile[:-2], "5"] and script == mail.READ
+    assert cmd.count(hostile) == 2 and script == mail.WRITE
 
 
 def test_timeout_and_permission_errors_are_clear(monkeypatch, db):
     def slow(*a, **k):
         raise subprocess.TimeoutExpired("osascript", 60)
     monkeypatch.setattr(osa.subprocess, "run", slow)
-    r = call(tools.Context(db), "search_mail")
+    day = {"start": "2026-12-25T00:00", "end": "2026-12-26T00:00"}
+    r = call(tools.Context(db), "calendar_events", **day)
     assert r["is_error"] and "in time" in r["content"][0]["text"]
     monkeypatch.setattr(osa.subprocess, "run", lambda *a, **k: SimpleNamespace(
         returncode=1, stdout="", stderr="Not authorized (-1743)"))
-    assert "Automation" in call(tools.Context(db), "search_mail")["content"][0]["text"]
+    assert "Automation" in call(tools.Context(db), "calendar_events", **day)["content"][0]["text"]
 
 
 def test_events_are_sorted_with_unique_ids(monkeypatch, db):
@@ -74,7 +66,7 @@ def test_events_are_sorted_with_unique_ids(monkeypatch, db):
 @pytest.mark.skipif(not shutil.which("osacompile"), reason="needs macOS")
 def test_scripts_compile(tmp_path):
     """Compile only. This does not open Mail or Calendar."""
-    for script, lang in ((mail.LIST, "AppleScript"), (mail.READ, "AppleScript"),
+    for script, lang in ((mail.SENDERS, "AppleScript"),
                          (mail.WRITE, "AppleScript"), (bridge.SEND, "AppleScript"), (calendars.CREATE, "JavaScript"),
                          (calendars.EDIT, "JavaScript"),
                          (calendars.LIST, "JavaScript")):

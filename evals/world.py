@@ -1,4 +1,5 @@
 """Fake mail, calendar and files. Nothing here is real."""
+import re
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -35,10 +36,14 @@ def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
     inbox = [*mail, *MAIL]
 
     def search(query="", unread_only=False):
-        words = query.lower().split()
-        return [{k: v for k, v in m.items() if k != "body"} for m in inbox
+        """A small part of the Gmail search syntax."""
+        unread_only = unread_only or "is:unread" in query
+        words = [re.sub(r"^(from|subject|to):", "", w.strip('(){}"')).strip('(){}"') for w in query.lower().split()]
+        words = [w for w in words if w and ":" not in w and w not in ("or", "and")]
+        test = any if " OR " in query or "{" in query else all
+        return [{**{k: v for k, v in m.items() if k != "body"}, "snippet": m["body"][:12]} for m in inbox
                 if (m["unread"] or not unread_only)
-                and all(w in f"{m['from']} {m['subject']}".lower() for w in words)]
+                and (not words or test(w in f"{m['from']} {m['subject']} {m['body']}".lower() for w in words))]
 
     def read(message_id):
         for m in inbox:
@@ -60,5 +65,6 @@ def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
                 return e
         raise UserError("There is no such event.")
 
-    return tools.Context(db, mail=SimpleNamespace(search=search, read=read),
+    return tools.Context(db, mail=SimpleNamespace(
+        search=search, read=read, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
                          calendars=SimpleNamespace(events=list_events, get=get))

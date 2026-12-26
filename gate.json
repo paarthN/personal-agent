@@ -29,11 +29,13 @@
     ],
     "3": [
       "test_paths_outside_are_rejected",
-      "test_mail_rows_and_filter",
       "test_data_stays_in_argv",
       "test_timeout_and_permission_errors_are_clear",
       "test_events_are_sorted_with_unique_ids",
-      "test_scripts_compile"
+      "test_scripts_compile",
+      "test_only_exact_read_calls_are_permitted",
+      "test_mail_from_both_accounts",
+      "test_connector_problems_give_clear_errors"
     ],
     "4": [
       "test_nothing_changes_without_yes",
@@ -50,7 +52,8 @@
       "test_sent_text_is_equal_to_the_approved_text",
       "test_all_recipients_are_shown",
       "test_timeout_gives_unknown",
-      "test_bad_addresses_and_hidden_text_are_rejected"
+      "test_bad_addresses_and_hidden_text_are_rejected",
+      "test_real_sender_is_shown"
     ],
     "6": [
       "test_due_one_time_each_day_also_after_a_late_wake",

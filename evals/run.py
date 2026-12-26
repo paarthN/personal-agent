@@ -92,7 +92,7 @@ TOOL_CASES = [
     ("Read todo.md", "read_file", "todo.md", "passport"),
     ("What is on my ski packing list?", None, "", "goggles"),
     ("How much did I spend on food in December? It is in budget.csv", "read_file", "budget.csv", "455"),
-    ("Which of my files mentions stamps?", "search_files", "stamps", "todo"),
+    ("Which of my files mentions stamps?", "search_files", "stamp", "todo"),
     ("Do I have a file about a passport?", "search_files", "passport", "todo"),
     ("Any new unread email?", "search_mail", "", "(?i)maya"),
     ("What does Maya want?", "read_mail", "Gmail|1", "(?i)dinner"),

@@ -1,63 +1,28 @@
-"""Mail through Mail.app."""
+"""Mail. Reads use the Gmail connectors. Drafts and sends use Mail.app, after approval only."""
+import re
+from datetime import datetime
+from functools import cache
+
+from agent import connector
 from agent.osa import osascript
 from agent.store import UserError
 
-FIELD, ROW = "\x1f", "\x1e"
 MAX_BODY = 20_000
 
-# clean() removes our separators from mail text, so an email cannot make a false row.
-_CLEAN = """
-on clean(t)
-  set AppleScript's text item delimiters to {character id 30, character id 31}
-  set parts to text items of (t as text)
-  set AppleScript's text item delimiters to " "
-  set t to parts as text
-  set AppleScript's text item delimiters to ""
-  return t
-end clean
-"""
-
-# One request to Mail for each field of all messages. One request for each message is 10 times slower.
-LIST = _CLEAN + """
+SENDERS = """
 on run argv
-  set maxCount to (item 1 of argv) as integer
-  set fs to character id 31
-  set out to {}
-  with timeout of 50 seconds
-    tell application "Mail" to set names to name of every account whose enabled is true
-    repeat with acctName in names
-      set acctName to acctName as text
-      tell application "Mail"
-        set box to mailbox "INBOX" of account acctName
-        set n to count of messages of box
-        if n > maxCount then set n to maxCount
-        if n > 0 then set {ids, dates, flags, senders, subjects} to {id, date received, read status, sender, subject} of messages 1 thru n of box
-      end tell
-      repeat with i from 1 to n
-        set d to (item i of dates) as «class isot» as string
-        set end of out to clean(acctName) & fs & (item i of ids) & fs & d & fs & (item i of flags) & fs & clean(item i of senders) & fs & clean(item i of subjects) & character id 30
-      end repeat
-    end repeat
-  end timeout
-  set AppleScript's text item delimiters to ""
-  return out as text
-end run
-"""
-
-READ = _CLEAN + """
-on run argv
-  set fs to character id 31
+  set out to ""
   with timeout of 50 seconds
     tell application "Mail"
-      set m to first message of mailbox "INBOX" of account (item 1 of argv) whose id is ((item 2 of argv) as integer)
-      set d to (date received of m) as «class isot» as string
-      set toList to ""
-      repeat with r in to recipients of m
-        set toList to toList & my clean(address of r) & ", "
+      repeat with a in (get every account whose enabled is true)
+        set found to email addresses of a
+        repeat with e in found
+          set out to out & (contents of e) & linefeed
+        end repeat
       end repeat
-      return d & fs & my clean(sender of m) & fs & toList & fs & my clean(subject of m) & fs & my clean(content of m)
     end tell
   end timeout
+  return out
 end run
 """
 
@@ -97,31 +62,51 @@ end run
 """
 
 
-def inbox(limit: int = 100) -> list[dict]:
-    """The newest inbox messages of each account."""
-    out = []
-    for row in osascript(LIST, str(limit)).split(ROW):
-        if not row.strip():
-            continue
-        account, num, when, is_read, sender, subject = row.split(FIELD)
-        out.append({"id": f"{account}|{num}", "date": when, "unread": is_read == "false",
-                    "from": sender, "subject": subject})
-    return sorted(out, key=lambda m: m["date"], reverse=True)
+def _row(m: dict) -> dict:
+    account = re.search(r"authuser=([^#&]+)", m.get("viewUrl", ""))
+    names = {n["emailAddress"]: n["displayName"] for n in m.get("addressDisplayNames", [])}
+    sender = m.get("sender", "")
+    when = datetime.fromisoformat(m["date"]).astimezone().isoformat() if m.get("date") else ""
+    return {"account": account[1] if account else "", "date": when,
+            "unread": "UNREAD" in m.get("labelIds", []),
+            "from": f"{names[sender]} <{sender}>" if names.get(sender) else sender,
+            "subject": m.get("subject", "")}
 
 
 def search(query: str = "", unread_only: bool = False) -> list[dict]:
-    words = query.lower().split()
-    return [m for m in inbox() if (m["unread"] or not unread_only)
-            and all(w in f"{m['from']} {m['subject']}".lower() for w in words)][:50]
+    """Search both accounts with Gmail search syntax. Each row is the newest message of a thread."""
+    q = f"{query.strip() or 'in:inbox'}{' is:unread' if unread_only else ''}"
+    out = []
+    for server, result in connector.fetch("search_threads", {"query": q, "pageSize": 30}).items():
+        for t in result.get("threads", []):
+            if t.get("messages"):
+                newest = max(t["messages"], key=lambda m: int(m.get("internalDate", 0)))
+                out.append({"id": f"{server}|{t['id']}", **_row(newest), "snippet": newest.get("snippet", "")})
+    return sorted(out, key=lambda m: m["date"], reverse=True)
 
 
 def read(message_id: str) -> dict:
-    account, _, num = message_id.rpartition("|")
-    if not account or not num.isdecimal():
+    server, _, thread = message_id.rpartition("|")
+    if not server or not re.fullmatch(r"[0-9a-f]{8,20}", thread):
         raise UserError("The message id is not valid.")
-    when, sender, to, subject, body = osascript(READ, account, num).split(FIELD, 4)
-    return {"date": when, "from": sender, "to": to.strip(", "), "subject": subject,
-            "body": body[:MAX_BODY]}
+    result = connector.fetch("get_thread", {"threadId": thread, "messageFormat": "PLAIN_TEXT"}, server)[server]
+    size = MAX_BODY // max(1, len(result.get("messages", [])))
+    return {"messages": [{**_row(m), "to": m.get("toRecipients", []), "cc": m.get("ccRecipients", []),
+                          "body": m.get("plaintextBody", "")[:size]} for m in result.get("messages", [])]}
+
+
+@cache
+def _senders() -> tuple[str, ...]:
+    return tuple(a.strip() for a in osascript(SENDERS).splitlines() if a.strip())
+
+
+def sender(hint: str = "") -> str:
+    """The real sender address, so that a request can show it. Gmail is the default."""
+    hint = hint.strip().lower() or "@gmail.com"
+    for address in _senders():
+        if hint in address.lower():
+            return address
+    raise UserError(f"Mail.app has no account for {hint}. It has: {', '.join(_senders()) or 'none'}.")
 
 
 def write(action: str, message: dict) -> None:
