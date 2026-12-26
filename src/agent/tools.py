@@ -10,7 +10,8 @@ from typing import Any
 
 from claude_agent_sdk import tool
 
-from agent import approvals, attachments, calendars, executor, files, mail, memory, schedule, store
+from agent import (approvals, attachments, calendars, contacts, executor, files, invite, mail, maps, memory, schedule,
+                   store, todo)
 
 SERVER = "agent"
 
@@ -26,6 +27,8 @@ class Context:
     calendars: Any = calendars
     web: Any = None  # None: the real one. web.py needs claude.py, which needs this file
     browser: Any = None  # the same
+    contacts: Any = contacts
+    maps: Any = maps
     execute: Callable[[int, str, dict], str] = executor.run
     now: datetime = field(default_factory=lambda: datetime.now().astimezone())
     scheduled: bool = False  # claude.answer sets it: this text is a scheduled task
@@ -122,11 +125,88 @@ def build(ctx: Context) -> list:
         from agent import browser
         return await (ctx.browser or browser).browse(task, url)
 
+    @add("do_on_website", "Start a task on a website that can fill in and send forms, for example book a table, order, "
+         "sign up for an event or cancel a booking. It uses the sites where the user signed in. The user approves each "
+         "submit. It returns at once; the app sends the result later. It sees only the task and the address.",
+         _schema({"task": _str("Full task with all facts that the site can ask for, and limits such as a maximum price")},
+                 {"url": _str("Start address, if you know it")}))
+    async def _(task, url=""):
+        from agent import browser
+        return await (ctx.browser or browser).start(ctx.db, task, url)
+
+    @add("find_contact", "Find a person in the user's Contacts: email addresses, phone numbers and addresses.",
+         _schema({"name": _str("Name or a part of it")}), "contacts")
+    async def _(name):
+        return await asyncio.to_thread(ctx.contacts.find, name)
+
+    mode = {"type": "string", "enum": list(maps.MODES)}
+
+    @add("travel_time", "Travel time and distance for a trip that starts now, from Apple Maps.",
+         _schema({"destination": _str("Address, or name of the place with its city")},
+                 {"origin": _str("Address. Empty: the user's home"), "mode": mode}), "maps")
+    async def _(destination, origin="", mode=""):
+        origin = origin or store.get_setting(ctx.db, "home")
+        if not origin:
+            raise store.UserError("No home address is set. Ask the user for it, then use set_home.")
+        return await asyncio.to_thread(ctx.maps.travel, origin, destination,
+                                       mode or store.get_setting(ctx.db, "travel_mode", "drive"))
+
+    @add("set_home", "Save the user's home address and usual way to travel. The app uses them to say when to leave "
+         "for events. Only if the user gives them.", _schema({"address": _str("Full address")}, {"mode": mode}))
+    async def _(address, mode="drive"):
+        store.set_setting(ctx.db, "home", approvals._clean("address", address.strip(), one_line=True))
+        store.set_setting(ctx.db, "travel_mode", mode)
+        ctx.notes.append(f"🏠 Home: {address.strip()} ({mode})")
+        return "Saved. The app shows this to the user."
+
+    due = _str("Deadline in local time: YYYY-MM-DDTHH:MM, or YYYY-MM-DD if the user gives no time")
+    remind = _str("First reminder, local time, YYYY-MM-DDTHH:MM. Empty with a due time: the app selects one")
+
+    @add("add_todo", "Add one thing that the user must do. With a time, the app reminds the user until it is done.",
+         _schema({"text": _str("What to do, short, without the time")}, {"due": due, "remind_at": remind}))
+    async def _(text, due="", remind_at=""):
+        block = todo.create(ctx.db, text, ctx.now, ctx.source(), due, remind_at)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
+
+    @add("list_todos", "List the open to-dos with their numbers.", _schema({}), "to-do list")
+    async def _():
+        return todo.show(ctx.db)
+
+    @add("change_todo", "Change the text or the times of one open to-do.",
+         _schema({"number": {"type": "integer"}}, {"text": _str("New text"), "due": due, "remind_at": remind}))
+    async def _(number, **changes):
+        block = todo.update(ctx.db, number, ctx.now, **changes)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
+
+    @add("close_todo", "Close one to-do: done, or dropped if it is no longer necessary.",
+         _schema({"number": {"type": "integer"}, "state": {"type": "string", "enum": ["done", "dropped"]}}))
+    async def _(number, state):
+        block = todo.close(ctx.db, number, state)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
+
+    @add("search_chats", "Search all old chats with the user, and messages that the app sent, such as reminders, mail "
+         "alerts and website results.",
+         _schema({"query": _str("One or more words")}, {"days": {"type": "integer", "description": "Only the last N days"}}),
+         "old chats")
+    async def _(query, days=0):
+        return memory.search_chats(ctx.db, query, days)
+
+    @add("search_memory", "Search all saved memories, also those that do not fit in the instructions.",
+         _schema({"query": _str("One or more words")}), "memory")
+    async def _(query):
+        return memory.search(query)
+
     @add("save_memory", "Save one lasting fact about the user for later sessions.",
-         _schema({"text": _str("One short fact")}))
-    async def _(text):
+         _schema({"text": _str("One short fact"), "kind": {"type": "string", "enum": list(memory.KINDS)}},
+                 {"replaces": {"type": "integer", "description": "Number of the old memory that this one corrects"}}))
+    async def _(text, kind="fact", replaces=0):
         source = ctx.source()
-        n = memory.save(text, source)
+        n = memory.save(text, source, kind)
+        if replaces and memory.forget(replaces):
+            ctx.notes.append(f"📝 Memory {replaces} is replaced.")
         ctx.notes.append(f"📝 Memory {n} saved (source: {source}): {text.strip()}\nTo remove it: forget {n}")
         return f"Saved as memory {n}."
 
@@ -154,7 +234,7 @@ def build(ctx: Context) -> list:
     async def _(path, old_text, new_text):
         return change("edit_file", approvals.file_edit(path, old_text, new_text))
 
-    @add("create_event", "Create a calendar event. Guests are not possible.",
+    @add("create_event", "Create a calendar event for the user only. Use invite_guests for an event with other people.",
          _schema({"title": _str("Title"), "start": _str("Local time, YYYY-MM-DDTHH:MM"),
                   "end": _str("Local time. Use one hour if the user gives no end")},
                  {"location": _str("Place"), "calendar": _str("Calendar name. Empty: default calendar")}))
@@ -173,6 +253,8 @@ def build(ctx: Context) -> list:
                  "description": "Email addresses only. \"me\" is the user's own address"}
     message = _schema({"to": addresses, "subject": _str("Subject"), "body": _str("Full plain text")},
                       {"cc": addresses, "bcc": addresses,
+                       "attachments": {"type": "array", "items": {"type": "string"},
+                                       "description": "Paths of files in AgentFiles"},
                        "from_address": _str("The user's account: gmail.com or ucsd.edu. Empty: Gmail")})
 
     async def email(fields):
@@ -190,6 +272,22 @@ def build(ctx: Context) -> list:
     async def _(**fields):
         p = await email(fields)
         return change("send_mail", p) if approvals.to_self(p) else propose("send_mail", p)
+
+    @add("invite_guests", "Create an event in the user's calendar and email an invitation to the guests. The user must "
+         "approve the email first. Answers of guests come by email; the event does not show them.",
+         _schema({"title": _str("Title"), "start": _str("Local time, YYYY-MM-DDTHH:MM"),
+                  "end": _str("Local time. Use one hour if the user gives no end"), "guests": addresses,
+                  "message": _str("Short text for the email")}, {"location": _str("Place")}))
+    async def _(title, start, end, guests, message, location=""):
+        event = approvals.event(title, start, end, location)
+        fields = {"to": guests, "subject": f"Invitation: {title}", "body": invite.body(event, message)}
+        checked = await email(dict(fields))  # check the addresses before anything changes
+        fields["attachments"] = [invite.write(event, checked["from"], checked["to"])]
+        payload = await email(fields)
+        made = change("create_event", event)
+        if not made.startswith("✅"):
+            return f"{made}\nNo invitation is ready."
+        return f"{made}\n{propose('send_mail', payload)}"
 
     @add("create_schedule", "Do a task later: one time, or again and again. At that time you get the task as a text. "
          "Only these repeats are possible.",

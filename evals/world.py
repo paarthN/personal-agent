@@ -92,7 +92,20 @@ def make(db, mail=(), events=(), extra_files=None, web=WEB, site=SITE) -> tools.
     async def browse(task, url=""):
         return site
 
-    return tools.Context(db, web=SimpleNamespace(research=research), browser=SimpleNamespace(browse=browse), mail=SimpleNamespace(
+    async def start(db, task, url=""):
+        return "The task runs now. The app sends the result, and asks the user before each submit. Do not wait for it."
+
+    people = [{"name": "Lee Park", "organization": "", "emails": [{"label": "home", "value": "lee.park@example.com"}],
+               "phones": [{"label": "mobile", "value": "555-0142"}], "addresses": []}]
+
+    def find(name):
+        return [p for p in people if any(w in p["name"].lower() for w in name.lower().split())]
+
+    def travel(origin, destination, mode="drive"):
+        return {"minutes": 23, "km": 14.2, "from": origin, "to": destination, "address": destination}
+
+    return tools.Context(db, web=SimpleNamespace(research=research), browser=SimpleNamespace(browse=browse, start=start), contacts=SimpleNamespace(find=find),
+                         maps=SimpleNamespace(travel=travel), mail=SimpleNamespace(
         search=search, read=read, read_attachment=read_attachment, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
                          calendars=SimpleNamespace(events=list_events, get=get),
                          execute=lambda n, kind, payload: "Done.")  # never the real Calendar or Mail

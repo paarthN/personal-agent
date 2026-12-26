@@ -7,6 +7,7 @@ import json
 import re
 import time
 import unicodedata
+from asyncio import Future
 from collections.abc import Callable
 
 from agent import files, mail, store
@@ -16,6 +17,9 @@ from agent.store import UserError
 
 MAX_AGE = 24 * 3600
 MAX_TEXT = 20_000
+MAX_ATTACH = 20_000_000
+# Website tasks that wait for `yes N` in this process. After a restart the page is gone, so the number must fail.
+waiting: dict[int, Future] = {}
 REPEAT = 600  # seconds in which an equal change does not run again
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 
@@ -75,14 +79,33 @@ def event_edit(event_id: str, old: dict, changes: dict) -> dict:
     return {"id": event_id, "old": before, "new": after}
 
 
-def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), *, from_address: str) -> dict:
+def attachment(path: str) -> dict:
+    """The hash makes sure that the file that I approve is the file that is sent."""
+    full = files.resolve(_clean("path", path, one_line=True))
+    if not full.is_file():
+        raise UserError(f"There is no file {path} in AgentFiles.")
+    if full.stat().st_size > MAX_ATTACH:
+        raise UserError("The attachment is too large.")
+    data = full.read_bytes()
+    return {"path": str(full.relative_to(files.root())), "size": len(data), "sha": hashlib.sha256(data).hexdigest()}
+
+
+def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), *, from_address: str,
+            attachments: list = ()) -> dict:
     if not to:
         raise UserError("The email needs a recipient.")
     for a in [*to, *cc, *bcc, from_address]:
         if not ADDRESS.fullmatch(a):
             raise UserError(f"This is not a valid email address: {a[:100]!r}")
-    return {"from": from_address, "to": list(to), "cc": list(cc), "bcc": list(bcc),
-            "subject": _clean("subject", subject, True), "body": _clean("body", body)}
+    p = {"from": from_address, "to": list(to), "cc": list(cc), "bcc": list(bcc),
+         "subject": _clean("subject", subject, True), "body": _clean("body", body)}
+    if attachments:
+        if not body.strip():
+            raise UserError("An email with attachments needs a text.")
+        p["attachments"] = [attachment(a) for a in attachments]
+        if sum(a["size"] for a in p["attachments"]) > MAX_ATTACH:
+            raise UserError("The attachments are too large together.")
+    return p
 
 
 def to_self(p: dict) -> bool:
@@ -110,10 +133,15 @@ def describe(kind: str, p: dict) -> str:
         return f"NEW EVENT {_event_text(p)}\nCalendar: {p['calendar'] or 'default'}"
     if kind == "edit_event":
         return f"CHANGE EVENT\nOld: {_event_text(p['old'])}\nNew: {_event_text(p['new'])}"
+    if kind == "web_submit":
+        fields = "\n".join(f"- {name}: {value}" for name, value in p["fields"]) or "- (none)"
+        return (f"SUBMIT ON WEBSITE\nPage: {p['title']} ({p['url']})\nButton: {p['button']}"
+                f"\nFields on the page:\n{fields}\nThe agent says: {p['summary']}")
+    attached = "".join(f"\nAttachment: {a['path']} ({a['size'] / 1000:.0f} kB)" for a in p.get("attachments", ()))
     title = {"save_draft": "SAVE DRAFT (not sent)", "send_mail": "SEND EMAIL"}[kind]
     return (f"{title}\nFrom: {p['from']}\nTo: {', '.join(p['to'])}"
             f"\nCc: {', '.join(p['cc']) or '-'}\nBcc: {', '.join(p['bcc']) or '-'}"
-            f"\nSubject: {p['subject']}\n---\n{p['body']}\n---")
+            f"\nSubject: {p['subject']}{attached}\n---\n{p['body']}\n---")
 
 
 # --- States ---
@@ -162,6 +190,8 @@ def decide(db, command: str, execute: Callable[[int, str, dict], str], now: floa
         extra = " Check if the change is there, then ask again." if row["state"] == "unknown" else ""
         return f"Request {n} is {row['state']}. I did nothing.{extra}"
     if m[1] == "no":
+        if f := waiting.pop(n, None):
+            f.set_result(False)
         return f"Request {n} is rejected."
     return _execute(db, n, row["kind"], json.loads(row["payload"]), execute, f"Request {n}")
 

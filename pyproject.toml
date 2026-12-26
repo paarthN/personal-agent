@@ -11,6 +11,7 @@ dependencies = [
 agent-core = "agent.core:main"
 agent-bridge = "agent.bridge:main"
 agent-chat = "agent.terminal:main"
+agent-login = "agent.browser:login"
 
 [dependency-groups]
 dev = ["pytest>=8"]

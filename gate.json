@@ -1,5 +1,5 @@
 {
-  "done": 8,
+  "done": 9,
   "required": {
     "0": [
       "test_green_passes",
@@ -125,6 +125,21 @@
       "test_full_brief_is_texted_if_the_email_is_not_sure",
       "test_crash_during_the_brief_email_never_sends_two",
       "test_hidden_characters_do_not_stop_the_brief_email"
+    ],
+    "9": [
+      "test_reminder_repeats_until_done",
+      "test_repeats_are_quiet_at_night_but_my_own_time_is_kept",
+      "test_todo_times_snooze_and_numbers",
+      "test_event_alerts_come_one_time_and_follow_a_move",
+      "test_new_mail_is_judged_one_time",
+      "test_checks_are_quiet_at_night_and_report_problems_one_time",
+      "test_a_note_during_an_answer_is_not_lost",
+      "test_old_chats_and_memories_are_found",
+      "test_attachments_and_invitations_are_exact",
+      "test_chrome_submits_only_after_yes",
+      "test_chrome_keeps_the_sign_in_for_act_only",
+      "test_website_task_runs_beside_the_chat_and_ends_safely",
+      "test_act_session_is_locked_down"
     ]
   },
   "evals": [
@@ -132,6 +147,7 @@
     3,
     4,
     5,
-    6
+    6,
+    9
   ]
 }

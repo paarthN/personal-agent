@@ -4,7 +4,7 @@ import fcntl
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
-from agent import approvals, brief, claude, executor, memory, schedule, store
+from agent import approvals, brief, browser, claude, executor, memory, schedule, store, todo, watch
 
 Answer = Callable[[str], Awaitable[str]]
 
@@ -13,18 +13,22 @@ async def reply_to(db, text: str, answer: Answer) -> str:
     command = " ".join(text.lower().split())
     if command in ("stop", "start"):
         store.set_setting(db, "paused", "1" if command == "stop" else "0")
+        if command == "stop":
+            browser.stop_job()
         return "Paused. Send start to continue." if command == "stop" else "Started."
     if store.get_setting(db, "paused") == "1":
         return "Paused. Send start to continue."
     if (reply := approvals.decide(db, command, executor.run)) is not None:
         # The model does not see `yes N`, so tell it the result with the next text.
-        notes = [*store.get_setting(db, "app_notes").splitlines(), " ".join(reply.split())]
-        store.set_setting(db, "app_notes", "\n".join(notes[-10:]))
+        store.note(db, reply)
         return reply
     if (reply := memory.command(command)) is not None:
         claude.reset_session(db)  # an old session could still contain a forgotten memory
         return reply
     if (reply := schedule.command(db, command)) is not None:
+        return reply
+    if (reply := todo.command(db, command, datetime.now().astimezone())) is not None:
+        store.note(db, "The user changed the to-do list with a text command.")
         return reply
     try:
         return await answer(text)
@@ -53,6 +57,10 @@ async def run(db, answer: Answer) -> None:
             await asyncio.sleep(0.3)
 
 
+async def serve(db, answer: Answer) -> None:
+    await asyncio.gather(run(db, answer), watch.loop(db))
+
+
 def main() -> None:
     claude.check_env()
     lock = open(store.home() / "core.lock", "w")
@@ -64,6 +72,7 @@ def main() -> None:
         db = store.open_db()
         approvals.recover(db)
         brief.recover(db)
-        asyncio.run(run(db, claude.make_answer(db)))
+        browser.recover(db)
+        asyncio.run(serve(db, claude.make_answer(db)))
     except KeyboardInterrupt:
         pass

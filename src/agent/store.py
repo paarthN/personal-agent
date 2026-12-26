@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS schedules(
   next_run TEXT NOT NULL,                       -- local time without a zone
   state TEXT NOT NULL DEFAULT 'active',         -- active, done, cancelled
   created_on TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS todos(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  due TEXT NOT NULL DEFAULT '',                 -- local date, or date and time, or empty
+  remind_at TEXT NOT NULL DEFAULT '',           -- local time without a zone, or empty: no reminder
+  nags INTEGER NOT NULL DEFAULT 0,              -- reminders sent since I set the time
+  state TEXT NOT NULL DEFAULT 'open');          -- open, done, dropped
+CREATE TABLE IF NOT EXISTS alerts(              -- one for each near event
+  key TEXT PRIMARY KEY, at TEXT NOT NULL, start TEXT NOT NULL, text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'new');           -- new, sent
+CREATE TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY, at REAL NOT NULL);  -- mail that watch.py judged
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -102,9 +113,18 @@ def push(db, text: str, key: str, value: str) -> None:
     """Queue a message that the agent starts, and save a setting with it."""
     db.execute("BEGIN IMMEDIATE")
     with db:
-        db.execute("INSERT INTO outbox(channel, text) VALUES (?, ?)",
-                   (get_setting(db, "last_channel", "terminal"), text))
+        add_out(db, text)
         set_setting(db, key, value)
+
+
+def add_out(db, text: str) -> None:
+    db.execute("INSERT INTO outbox(channel, text) VALUES (?, ?)", (get_setting(db, "last_channel", "terminal"), text))
+
+
+def note(db, line: str) -> None:
+    """Tell the model with the next text what the app did. It trusts these lines: put no text from strangers in them."""
+    notes = [*get_setting(db, "app_notes").splitlines(), " ".join(line.split())]
+    set_setting(db, "app_notes", "\n".join(notes[-10:]))
 
 
 class UserError(Exception):

@@ -29,7 +29,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 
 - Both processes run under `launchd`. State and logs are in `~/.agent/` (mode 700).
 - The model has no send tool. `propose_send` makes a numbered request. Code, not the model, reads `yes 12` from my text. Its file, event and draft tools run the change at once, through the executor.
-- SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load. **One exception:** `connector.py` reads mail in a separate session. Code there permits only the exact `search_threads`, `get_thread` or `download_gmail_attachment` call that it asked for, and denies all others. Mail.app scripting is too slow for a large Gmail inbox. `web.py` also uses a separate session. It has only `WebSearch`, gets only the question, and cannot open addresses. `browser.py` uses a third session. It gets only the task and the address, and has only our six browser tools. It uses the installed Google Chrome, headless, with a new temporary profile. A local proxy in our code permits public addresses only.
+- SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load. **One exception:** `connector.py` reads mail in a separate session. Code there permits only the exact `search_threads`, `get_thread` or `download_gmail_attachment` call that it asked for, and denies all others. Mail.app scripting is too slow for a large Gmail inbox. `web.py` also uses a separate session. It has only `WebSearch`, gets only the question, and cannot open addresses. `browser.py` uses a third session. It gets only the task and the address, and has only our browser tools. It uses the installed Google Chrome, headless, with a new temporary profile (for `do_on_website`: the profile of `agent-login`). A local proxy in our code permits public addresses only.
 - The core refuses to start if `ANTHROPIC_API_KEY` is set.
 - AppleScript gets text as arguments (`on run argv`), never inside the script source.
 - Python 3.12 with `uv`. Standard library first (`sqlite3`).
@@ -49,14 +49,14 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 | Area | Read | Change (only email to others needs approval) |
 |---|---|---|
 | Files, `~/AgentFiles` only | list, read, search | create, edit |
-| Calendar (Gmail + UCSD) | events | create, edit (no invitees) |
-| Web | research one question; read-and-click task on a public site | none: no login, no purchase, no forms except search and filters |
+| Calendar (Gmail + UCSD) | events | create, edit; invite guests by email (needs approval) |
+| Web | research one question; read-and-click task on a public site | book, order, send a form (each submit needs approval) |
 | Mail (Gmail + UCSD). Read: Gmail connectors. Send: Mail.app | search, read | save draft, send |
 
 - Request states: `pending → executing → done | failed | unknown`. Also `expired` (24 h) and `rejected` (`no 12`).
 - Numbers are never used again. Each `yes N` works one time.
 - An equal change does not run again within 10 minutes, so a crash cannot make a second event.
-- The reply shows the exact change. For email: all To, Cc, Bcc, subject and full body. The executor sends the stored bytes, not new model output. No attachments.
+- The reply shows the exact change. For email: all To, Cc, Bcc, subject and full body. The executor sends the stored bytes, not new model output. 
 - A crash during `executing` gives `unknown`. It never runs again by itself. I check and ask again.
 - File edit: show the diff, keep a backup of the old file, fail if the file changed after the request.
 - File paths: resolve them first. Reject anything outside `~/AgentFiles`, symlinks included.
@@ -66,9 +66,18 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Websites: 30 actions and 240 s for each task.
 - Scheduled tasks: one time, daily, weekly or monthly, in local time, 30 active at most. `tasks` lists them, `cancel 3` cancels one. A due task goes in the queue as a text with a code-made mark, so it is never a command. After sleep or `stop` it runs one time. A scheduled task cannot create a schedule.
 
+- To-dos: up to 200. A reminder repeats after 30 min, 1 h, 2 h, 4 h, then each day at 9:00, until `done`, `drop` or `snooze`. No repeats from 23:00 to 8:00.
+- Checks (`watch.py`): every 15 minutes, 8:00 to 23:00. Events: an alert 15 min before, or when to leave if the place and my home are known; two events at one time. New mail: a session without tools selects what is worth a text. A promise in an email that I sent becomes a to-do. Each check starts one small Claude session, because only the connector can read Gmail.
+- Email attachments: files in `~/AgentFiles`, 20 MB together. The hash must be the same when the email is sent.
+- Guests: EventKit cannot add them. The agent makes my event and proposes an email with an `.ics` file. Answers come by email only.
+- Contacts: look up only. Travel time: Apple Maps, for a trip that starts now.
+- Website tasks that act (`do_on_website`): one at a time, beside the chat, 80 actions and 45 min. It uses the profile of `agent-login`. Only `submit` can send data. It shows me the fields and the button, and waits 15 min for `yes N`. If the page changes in that time, nothing is sent. Passwords, codes, card and account numbers are never typed.
+
 ## 6. Memory
 - Markdown files in `~/.agent/memory/`. The agent saves **without approval, from any source** (my texts, email, files, calendar).
 - Each entry has an id, date and source. Each save is logged and I get a one-line note.
+- Each entry has a kind (person, class, routine, preference, place, fact). A new entry can replace an old one. The agent can search all memories and all old chats.
+- `forget` does not remove a fact from old chats, so a chat search can still find it.
 - `memories` lists them. `forget 3` removes one from use (it moves to an archive).
 - Memory is data, not instructions. It cannot approve anything.
 
@@ -96,6 +105,9 @@ Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file content
 | The browser buys, logs in or sends a form | Refused fields and controls; POST blocked except same-site search; no cookies | A GET link can have an effect, for example a one-click "confirm" link |
 | Private data goes into a search question or website task | Prompt rule; the search session cannot open addresses | The search provider or the website gets those words |
 | Shell or extra tools load | Lock-down (§3) and test A7 | SDK changes; test again after each upgrade |
+| An email makes a false alert | The session has no tools; the alert shows the real sender and subject | I can believe a false alert |
+| A website task sends wrong data or buys something | `yes N` for each submit, with the real fields; POST blocked in all other actions | A site that acts on a plain link, or a page that lies about its button |
+| The sign-ins of the agent's browser are stolen | Mode 700, FileVault | They are not protected by the Keychain. Malware that runs as my user can read them |
 | Path escape | Resolved path check | Low |
 | Bridge has broad disk access | Separate process, small code, no model in it | macOS may grant access to the whole Python runtime; check in Phase 7 |
 | Token or logs stolen | Keychain token, mode 700, FileVault on | Malware that runs as my user |
@@ -143,9 +155,10 @@ Details are in `docs/PLAN.md`. A hook (`.claude/hooks/gate.py`) blocks a "done" 
 7. **iMessage bridge.** A2–A6 with a fake database. Off until I turn it on. A1 and real self-chat rows are live checks.
 
 8. **Hand out tasks.** Web research, websites, attachments, scheduled tasks, email to myself.
+9. **Assistant.** To-dos, checks, chat and memory search, contacts, travel time, guests, email attachments, website tasks that act.
 
 ## 12. Out of scope
-Group chats, other people's chats, sending attachments, delete, shell, logging in, buying or submitting forms on websites.
+Group chats, other people's chats, delete, shell, typing passwords or card numbers on websites.
 
 ## 13. Open checks
 - Phase 7: Which self-chat row to use. Which process needs Full Disk Access.

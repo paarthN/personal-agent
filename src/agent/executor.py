@@ -1,4 +1,5 @@
 """The only code that changes files, events or mail. Email to other people is sent only after approval."""
+import hashlib
 import os
 import shutil
 
@@ -48,15 +49,33 @@ def _edit_event(n, p):
     return "The event is changed."
 
 
+def _check_attachments(p):
+    for a in p.get("attachments", ()):
+        full = files.resolve(a["path"])
+        if not full.is_file() or hashlib.sha256(full.read_bytes()).hexdigest() != a["sha"]:
+            raise UserError(f"The attachment {a['path']} changed after the request.")
+
+
+def _web_submit(n, p):
+    """The website task holds the open page. Tell it to click."""
+    waits = approvals.waiting.pop(n, None)
+    if waits is None or waits.done():
+        raise UserError("The website task ended, so nothing was submitted. Ask for it again.")
+    waits.set_result(True)
+    return "I submit it now. The result comes in a new message."
+
+
 def _save_draft(n, p):
+    _check_attachments(p)
     mail.write("draft", p)
     return "The draft is saved."
 
 
 def _send_mail(n, p):
+    _check_attachments(p)
     mail.write("send", p)
     return f"The email is sent to {', '.join(p['to'] + p['cc'] + p['bcc'])}."
 
 
 _ACTIONS = {"create_file": _create_file, "edit_file": _edit_file, "create_event": _create_event,
-            "edit_event": _edit_event, "save_draft": _save_draft, "send_mail": _send_mail}
+            "edit_event": _edit_event, "save_draft": _save_draft, "send_mail": _send_mail, "web_submit": _web_submit}

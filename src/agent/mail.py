@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from functools import cache
 
-from agent import attachments, connector
+from agent import attachments, connector, files
 from agent.osa import osascript
 from agent.store import UserError
 
@@ -30,7 +30,14 @@ WRITE = """
 on run argv
   set {act, fromAddress, subj, body, nTo, nCc, nBcc} to items 1 thru 7 of argv
   set addresses to {}
-  if (count of argv) > 7 then set addresses to items 8 thru -1 of argv
+  set n to (nTo as integer) + (nCc as integer) + (nBcc as integer)
+  if n > 0 then set addresses to items 8 thru (7 + n) of argv
+  set attached to {}
+  if (count of argv) > 7 + n then
+    repeat with p in (items (8 + n) thru -1 of argv)
+      set end of attached to (POSIX file (p as text)) as alias
+    end repeat
+  end if
   with timeout of 50 seconds
     tell application "Mail"
       set m to make new outgoing message with properties {subject:subj, content:body, visible:false}
@@ -51,6 +58,10 @@ on run argv
           end if
         end tell
       end repeat
+      repeat with f in attached
+        tell content of m to make new attachment with properties {file name:(contents of f)} at after the last paragraph
+      end repeat
+      if (count of attached) > 0 then delay 3 -- Mail loads the files after the command returns
       if act is "send" then
         if not (send m) then error "Mail did not send the message."
       else
@@ -131,4 +142,5 @@ def write(action: str, message: dict) -> None:
     """Send or save the exact message. Only the executor calls this."""
     to, cc, bcc = message["to"], message["cc"], message["bcc"]
     osascript(WRITE, action, message["from"], message["subject"], message["body"],
-              str(len(to)), str(len(cc)), str(len(bcc)), *to, *cc, *bcc)
+              str(len(to)), str(len(cc)), str(len(bcc)), *to, *cc, *bcc,
+              *(str(files.resolve(a["path"])) for a in message.get("attachments", ())))

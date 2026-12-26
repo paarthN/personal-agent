@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from claude_agent_sdk import query
 
-from agent import approvals, claude, executor, mail, store, tools
+from agent import approvals, claude, executor, mail, store, todo, tools
 from agent.calendars import when
 from agent.store import UserError
 
@@ -55,8 +55,9 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
     # Calendars can share a holiday, and a sender can repeat a mail: show equal lines one time.
     events, mails = list(dict.fromkeys(events)), list(dict.fromkeys(mails))
     requests = [f"- {r}" for r in approvals.pending(ctx.db)] or ["- None"]
+    today = [f"- {todo._text(r)}" for r in todo.open_rows(ctx.db) if r["due"] and r["due"][:10] <= f"{now:%Y-%m-%d}"]
     return "\n".join([f"☀️ Brief for {now:%A %Y-%m-%d}", "", "Events today:", *events, "",
-                      "Important unread mail:", *mails, "", "Open requests:", *requests])
+                      "Important unread mail:", *mails, "", "To do today:", *(today or ["- None"]), "", "Open requests:", *requests])
 
 
 async def send(db, now: datetime, run: Callable = query) -> None:
