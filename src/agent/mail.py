@@ -17,30 +17,30 @@ on clean(t)
 end clean
 """
 
+# One request to Mail for each field of all messages. One request for each message is 10 times slower.
 LIST = _CLEAN + """
 on run argv
   set maxCount to (item 1 of argv) as integer
   set fs to character id 31
-  set out to ""
+  set out to {}
   with timeout of 50 seconds
-    tell application "Mail"
-      repeat with acct in accounts
-        if enabled of acct then
-          set box to mailbox "INBOX" of acct
-          set n to count of messages of box
-          if n > maxCount then set n to maxCount
-          if n > 0 then
-            set msgs to messages 1 thru n of box
-            repeat with m in msgs
-              set d to (date received of m) as «class isot» as string
-              set out to out & my clean(name of acct) & fs & (id of m) & fs & d & fs & (read status of m) & fs & my clean(sender of m) & fs & my clean(subject of m) & character id 30
-            end repeat
-          end if
-        end if
+    tell application "Mail" to set names to name of every account whose enabled is true
+    repeat with acctName in names
+      set acctName to acctName as text
+      tell application "Mail"
+        set box to mailbox "INBOX" of account acctName
+        set n to count of messages of box
+        if n > maxCount then set n to maxCount
+        if n > 0 then set {ids, dates, flags, senders, subjects} to {id, date received, read status, sender, subject} of messages 1 thru n of box
+      end tell
+      repeat with i from 1 to n
+        set d to (item i of dates) as «class isot» as string
+        set end of out to clean(acctName) & fs & (item i of ids) & fs & d & fs & (item i of flags) & fs & clean(item i of senders) & fs & clean(item i of subjects) & character id 30
       end repeat
-    end tell
+    end repeat
   end timeout
-  return out
+  set AppleScript's text item delimiters to ""
+  return out as text
 end run
 """
 

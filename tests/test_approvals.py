@@ -104,6 +104,15 @@ def test_events_have_no_guests_and_edits_keep_the_length(db, monkeypatch):
     assert seen[0][0] == calendars.EDIT and seen[0][1] == "A" and seen[0][5] == "ID"
 
 
+def test_model_learns_the_result_one_time(db):
+    seen = []
+    approvals.propose(db, "create_file", {"path": "x", "content": ""})
+    text(db, "yes 1")
+    ask(tools.Context(db), seen=seen)
+    ask(tools.Context(db), seen=seen)
+    assert "[App: ✅ Request 1: x is created.]" in seen[0][0] and "App" not in seen[1][0]
+
+
 def test_each_step_is_logged(db):
     approvals.propose(db, "create_file", {"path": "x", "content": "c"})
     text(db, "yes 1")

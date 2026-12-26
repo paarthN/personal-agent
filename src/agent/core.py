@@ -17,6 +17,9 @@ async def reply_to(db, text: str, answer: Answer) -> str:
     if store.get_setting(db, "paused") == "1":
         return "Paused. Send start to continue."
     if (reply := approvals.decide(db, command, executor.run)) is not None:
+        # The model does not see `yes N`, so tell it the result with the next text.
+        notes = [*store.get_setting(db, "app_notes").splitlines(), " ".join(reply.split())]
+        store.set_setting(db, "app_notes", "\n".join(notes[-10:]))
         return reply
     if (reply := memory.command(command)) is not None:
         claude.reset_session(db)  # an old session could still contain a forgotten memory
