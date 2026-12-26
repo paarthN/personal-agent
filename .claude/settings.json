@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "Stop": [{"hooks": [{"type": "command", "timeout": 300,
+      "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/gate.py\""}]}],
+    "TaskCompleted": [{"hooks": [{"type": "command", "timeout": 300,
+      "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/gate.py\""}]}]
+  }
+}

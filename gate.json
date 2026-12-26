@@ -1,0 +1,7 @@
+{
+  "done": 0,
+  "required": {
+    "0": ["test_green_passes", "test_red_blocks_stop", "test_second_stop_warns_user",
+          "test_red_task_stays_open", "test_required_test_must_run", "test_gate_error_blocks"]
+  }
+}
