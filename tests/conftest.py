@@ -1,6 +1,6 @@
 import pytest
 
-from agent import connector, osa, store
+from agent import bridge, connector, osa, store
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +16,7 @@ def safe_home(tmp_path, monkeypatch):
     def no_osascript(*a, **k):
         raise AssertionError("A test tried to run osascript.")
     monkeypatch.setattr(osa.subprocess, "run", no_osascript)
+    monkeypatch.setattr(bridge, "ATTACHMENTS", tmp_path / "messages")
 
 
 @pytest.fixture

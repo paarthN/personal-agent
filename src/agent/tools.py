@@ -1,5 +1,6 @@
 """The only tools that the model gets."""
 import asyncio
+import base64
 import json
 import sqlite3
 from collections.abc import Callable
@@ -8,7 +9,7 @@ from typing import Any
 
 from claude_agent_sdk import tool
 
-from agent import approvals, calendars, executor, files, mail, memory, store
+from agent import approvals, attachments, calendars, executor, files, mail, memory, store
 
 SERVER = "agent"
 
@@ -51,10 +52,16 @@ def build(ctx: Context) -> list:
                     data = await fn(**args)
                 except store.UserError as e:
                     return {"content": [{"type": "text", "text": str(e)}], "is_error": True}
+                images = []
+                if isinstance(data, attachments.Document):
+                    images, data = data.images, data.text
                 if source:
                     ctx.sources.add(source)
-                    data = json.dumps({"untrusted_data_from": source, "data": data}, ensure_ascii=False)
-                return {"content": [{"type": "text", "text": data}]}
+                    more = {"untrusted_images_below": len(images)} if images else {}
+                    data = json.dumps({"untrusted_data_from": source, **more, "data": data}, ensure_ascii=False)
+                return {"content": [{"type": "text", "text": data}, *(
+                    {"type": "image", "data": base64.b64encode(i).decode(), "mimeType": "image/jpeg"}
+                    for i in images)]}
             tools.append(tool(name, description, schema)(handler))
         return wrap
 
@@ -62,9 +69,10 @@ def build(ctx: Context) -> list:
     async def _():
         return files.list_files()
 
-    @add("read_file", "Read one text file.", _schema({"path": _str("Path in AgentFiles")}), "files")
+    @add("read_file", "Read one file: text, PDF, Word or image.",
+         _schema({"path": _str("Path in AgentFiles")}), "files")
     async def _(path):
-        return files.read(path)
+        return await asyncio.to_thread(files.read, path)
 
     @add("search_files", "Find text in file names and contents.",
          _schema({"query": _str("Text to find")}), "files")
@@ -77,10 +85,16 @@ def build(ctx: Context) -> list:
     async def _(query="", unread_only=False):
         return await asyncio.to_thread(ctx.mail.search, query, unread_only)
 
-    @add("read_mail", "Read one email thread. Get the id from search_mail.",
+    @add("read_mail", "Read one email thread. Get the id from search_mail. It also lists the attachments; "
+         "search_mail does not, but it can search with has:attachment.",
          _schema({"message_id": _str("Message id")}), "email")
     async def _(message_id):
         return await asyncio.to_thread(ctx.mail.read, message_id)
+
+    @add("read_attachment", "Read one email attachment: text, PDF, Word or image.",
+         _schema({"attachment_id": _str("Full attachment id from read_mail")}), "email")
+    async def _(attachment_id):
+        return await asyncio.to_thread(ctx.mail.read_attachment, attachment_id)
 
     @add("calendar_events", "List calendar events in a time range.",
          _schema({"start": _str("Local time, YYYY-MM-DDTHH:MM"),
