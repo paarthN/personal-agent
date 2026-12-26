@@ -49,9 +49,16 @@ def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
     def list_events(start, end):
         a, b = calendars.when(start), calendars.when(end)
         return [dict(id=f"{i}@{int(calendars.when(s).timestamp())}", title=t, location=loc,
-                     start=f"{calendars.when(s):%a %Y-%m-%dT%H:%M%z}", end=f"{calendars.when(e):%a %Y-%m-%dT%H:%M%z}",
+                     weekday=f"{calendars.when(s):%A}",
+                     start=calendars.when(s).isoformat(), end=calendars.when(e).isoformat(),
                      all_day=False, calendar="Home", has_guests=False)
                 for i, s, e, t, loc in [*EVENTS, *events] if a < calendars.when(e) and calendars.when(s) < b]
 
+    def get(event_id):
+        for e in list_events("2026-12-01T00:00", "2027-02-01T00:00"):
+            if e["id"] == event_id:
+                return e
+        raise UserError("There is no such event.")
+
     return tools.Context(db, mail=SimpleNamespace(search=search, read=read),
-                         calendars=SimpleNamespace(events=list_events))
+                         calendars=SimpleNamespace(events=list_events, get=get))

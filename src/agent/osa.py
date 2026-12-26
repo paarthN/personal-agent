@@ -18,6 +18,8 @@ def osascript(script: str, *args: str, js: bool = False) -> str:
     except subprocess.TimeoutExpired:
         raise OsaTimeout("The Mac app did not answer in time.")
     if r.returncode != 0:
+        if "-1712" in r.stderr:  # the app itself timed out
+            raise OsaTimeout("The Mac app did not answer in time.")
         if "-1743" in r.stderr:
             raise UserError("macOS blocks access. Allow it in System Settings > Privacy & Security > Automation.")
         if "NO_CALENDAR_ACCESS" in r.stderr:

@@ -41,6 +41,43 @@ function run(argv) {
 }
 """
 
+SAVE = """
+function save(store, e, v) {
+  e.title = v[0]; e.startDate = day(v[1]); e.endDate = day(v[2]); e.location = v[3];
+  if (!store.saveEventSpanCommitError(e, 0, true, $())) throw new Error('Calendar did not save the event.');
+}
+"""
+
+CREATE = OPEN + SAVE + """
+function run(argv) {
+  var store = openStore(), e = $.EKEvent.eventWithEventStore(store);
+  e.calendar = store.defaultCalendarForNewEvents;
+  if (argv[4] !== '') {
+    var cals = store.calendarsForEntityType(0), found = null;
+    for (var i = 0; i < Number(cals.count); i++)
+      if (text(cals.objectAtIndex(i).title) === argv[4]) found = cals.objectAtIndex(i);
+    if (!found) throw new Error('There is no calendar with this name.');
+    e.calendar = found;
+  }
+  save(store, e, argv);
+}
+"""
+
+# Change one date only (span 0). Fail if the event is not the same as in the request.
+EDIT = OPEN + SAVE + """
+function run(argv) {
+  var store = openStore(), id = argv[4], old = argv.slice(5);
+  var e = find(store, Number(old[1]) - 1, Number(old[2]) + 1).filter(function (x) {
+    return text(x.eventIdentifier) === id && Number(x.startDate.timeIntervalSince1970) === Number(old[1]);
+  })[0];
+  if (!e || text(e.title) !== old[0] || text(e.location) !== old[3]
+      || Number(e.endDate.timeIntervalSince1970) !== Number(old[2]))
+    throw new Error('The event changed after the request.');
+  if (Boolean(e.hasAttendees)) throw new Error('The event has guests.');
+  save(store, e, argv);
+}
+"""
+
 
 def when(text: str) -> datetime:
     """Read an ISO date and time. No zone means the zone of this Mac."""
@@ -59,6 +96,32 @@ def events(start: str, end: str) -> list[dict]:
     for e in rows:
         # Dates of a repeated event share one id. The start time makes it unique.
         e["id"] = f"{e['id']}@{int(e['start'])}"
+        e["weekday"] = f"{datetime.fromtimestamp(e['start']):%A}"
         for k in ("start", "end"):
-            e[k] = datetime.fromtimestamp(e[k]).astimezone().strftime("%a %Y-%m-%dT%H:%M%z")
+            e[k] = datetime.fromtimestamp(e[k]).astimezone().isoformat()
     return rows
+
+
+def get(event_id: str) -> dict:
+    """Find one event by the id from events()."""
+    _, _, start = event_id.rpartition("@")
+    if not start.isdecimal() or len(start) > 11:
+        raise UserError("The event id is not valid.")
+    day = datetime.fromtimestamp(int(start)).astimezone()
+    for e in events((day - timedelta(minutes=1)).isoformat(), (day + timedelta(minutes=1)).isoformat()):
+        if e["id"] == event_id:
+            return e
+    raise UserError("There is no such event.")
+
+
+def _values(event: dict) -> list[str]:
+    return [event["title"], str(int(when(event["start"]).timestamp())),
+            str(int(when(event["end"]).timestamp())), event["location"]]
+
+
+def create(event: dict) -> None:
+    osascript(CREATE, *_values(event), event["calendar"], js=True)
+
+
+def edit(event_id: str, old: dict, new: dict) -> None:
+    osascript(EDIT, *_values(new), event_id.rpartition("@")[0], *_values(old), js=True)

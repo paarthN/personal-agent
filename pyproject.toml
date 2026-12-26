@@ -8,6 +8,7 @@ dependencies = [
 
 [project.scripts]
 agent-core = "agent.core:main"
+agent-bridge = "agent.bridge:main"
 agent-chat = "agent.terminal:main"
 
 [dependency-groups]

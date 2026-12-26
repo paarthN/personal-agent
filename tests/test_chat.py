@@ -82,7 +82,9 @@ def test_two_processes_end_to_end(tmp_path):
 
     fake = ("import agent.claude as c\n"  # the real core process, without the real Claude
             "async def echo(t): return t\n"
-            "c.make_answer = lambda db: echo\n")
+            "c.make_answer = lambda db: echo\n"
+            "import agent.brief as b\n"  # no brief: it would read the real calendar and mail
+            "b.due = lambda *a: False\n")
 
     def start(module, **kw):
         return subprocess.Popen([sys.executable, "-c", f"{fake}from agent.{module} import main; main()"],

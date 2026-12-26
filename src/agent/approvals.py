@@ -1,0 +1,162 @@
+"""Numbered requests. Plain code, not the model, reads `yes N` and `no N`."""
+import difflib
+import hashlib
+import json
+import re
+import time
+import unicodedata
+from collections.abc import Callable
+
+from agent import files, store
+from agent.calendars import when
+from agent.osa import OsaTimeout
+from agent.store import UserError
+
+MAX_AGE = 24 * 3600
+MAX_TEXT = 20_000
+ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+
+
+# --- Payloads. Each function checks model input and returns the exact change. ---
+
+def _clean(name: str, text: str, one_line: bool = False) -> str:
+    """Reject hidden characters: I must see all that I approve."""
+    if len(text) > MAX_TEXT:
+        raise UserError(f"The {name} is too long.")
+    for c in text:
+        hidden = unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn")
+        if (hidden and c not in "\n\t\u200d") or (one_line and c in "\n\t"):
+            raise UserError(f"The {name} contains a character that is not permitted (U+{ord(c):04X}).")
+    return text
+
+
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def new_file(path: str, content: str) -> dict:
+    full = files.resolve(_clean("path", path, one_line=True))
+    if full.exists():
+        raise UserError("The file exists already.")
+    return {"path": str(full.relative_to(files.root())), "content": _clean("content", content)}
+
+
+def file_edit(path: str, old_text: str, new_text: str) -> dict:
+    before = files.read_text(_clean("path", path, one_line=True))
+    if not old_text or before.count(old_text) != 1:
+        raise UserError("old_text must occur exactly one time in the file.")
+    return {"path": str(files.resolve(path).relative_to(files.root())), "old_sha": sha(before),
+            "old": before, "new": before.replace(old_text, _clean("new text", new_text))}
+
+
+def event(title: str, start: str, end: str, location: str = "", calendar: str = "") -> dict:
+    a, b = when(start), when(end)
+    if not a < b:
+        raise UserError("The end must be after the start.")
+    return {"title": _clean("title", title, True), "start": a.isoformat(), "end": b.isoformat(),
+            "location": _clean("location", location, True), "calendar": _clean("calendar", calendar, True)}
+
+
+def event_edit(event_id: str, old: dict, changes: dict) -> dict:
+    if old["has_guests"] or old["all_day"]:
+        raise UserError("I cannot change events with guests or all-day events.")
+    before = {k: old[k] for k in ("title", "start", "end", "location")}
+    if "start" in changes and "end" not in changes:  # keep the length
+        length = when(old["end"]) - when(old["start"])
+        changes = {**changes, "end": (when(changes["start"]) + length).isoformat()}
+    after = event(**{**before, **changes})
+    del after["calendar"]
+    return {"id": event_id, "old": before, "new": after}
+
+
+def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), from_address: str = "") -> dict:
+    if not to:
+        raise UserError("The email needs a recipient.")
+    for a in [*to, *cc, *bcc, *([from_address] if from_address else [])]:
+        if not ADDRESS.fullmatch(a):
+            raise UserError(f"This is not a valid email address: {a[:100]!r}")
+    return {"from": from_address, "to": list(to), "cc": list(cc), "bcc": list(bcc),
+            "subject": _clean("subject", subject, True), "body": _clean("body", body)}
+
+
+# --- Text that I see ---
+
+def _event_text(e: dict) -> str:
+    return (f"{e['title']}\n{when(e['start']):%a %Y-%m-%d %H:%M} to {when(e['end']):%a %Y-%m-%d %H:%M}"
+            f"\nPlace: {e['location'] or '-'}")
+
+
+def describe(kind: str, p: dict) -> str:
+    if kind == "create_file":
+        return f"NEW FILE {p['path']}\n---\n{p['content']}\n---"
+    if kind == "edit_file":
+        diff = difflib.unified_diff(p["old"].split("\n"), p["new"].split("\n"), "old", "new", n=1, lineterm="")
+        return f"CHANGE FILE {p['path']}\n" + "\n".join(diff)
+    if kind == "create_event":
+        return f"NEW EVENT {_event_text(p)}\nCalendar: {p['calendar'] or 'default'}"
+    if kind == "edit_event":
+        return f"CHANGE EVENT\nOld: {_event_text(p['old'])}\nNew: {_event_text(p['new'])}"
+    title = {"save_draft": "SAVE DRAFT (not sent)", "send_mail": "SEND EMAIL"}[kind]
+    return (f"{title}\nFrom: {p['from'] or 'default account'}\nTo: {', '.join(p['to'])}"
+            f"\nCc: {', '.join(p['cc']) or '-'}\nBcc: {', '.join(p['bcc']) or '-'}"
+            f"\nSubject: {p['subject']}\n---\n{p['body']}\n---")
+
+
+# --- States ---
+
+def propose(db, kind: str, payload: dict, now: float | None = None) -> tuple[int, str]:
+    """Store a request. Return its number and the text to show."""
+    text = describe(kind, payload)
+    n = db.execute("INSERT INTO requests(kind, payload, created_at) VALUES (?, ?, ?)",
+                   (kind, json.dumps(payload), now or time.time())).lastrowid
+    store.audit("proposed", id=n, kind=kind, payload=payload)
+    return n, f"🔸 Request {n}: {text}\nTo approve: yes {n}\nTo reject: no {n}"
+
+
+def pending(db, now: float | None = None) -> list[str]:
+    rows = db.execute("SELECT * FROM requests WHERE state = 'pending' AND created_at > ? ORDER BY id",
+                      ((now or time.time()) - MAX_AGE,))
+    return [f"{r['id']}: {describe(r['kind'], json.loads(r['payload'])).splitlines()[0]}" for r in rows]
+
+
+def recover(db) -> None:
+    """At start: a request that was in execution can be complete or not. Never run it again."""
+    for r in db.execute("UPDATE requests SET state = 'unknown' WHERE state = 'executing' RETURNING id").fetchall():
+        store.audit("result", id=r["id"], state="unknown", detail="crash")
+
+
+def _set(db, n: int, state: str, detail: str) -> None:
+    db.execute("UPDATE requests SET state = ? WHERE id = ?", (state, n))
+    store.audit("result", id=n, state=state, detail=detail)
+
+
+def decide(db, command: str, execute: Callable[[int, str, dict], str], now: float | None = None) -> str | None:
+    """Handle `yes N` or `no N`. Return None for all other texts."""
+    m = re.fullmatch(r"(yes|no) ([0-9]{1,9})", command)
+    if not m:
+        return None
+    n, limit = int(m[2]), (now or time.time()) - MAX_AGE
+    db.execute("UPDATE requests SET state = 'expired' WHERE state = 'pending' AND created_at <= ?", (limit,))
+    # One update both checks and claims the request, so a number works one time only.
+    claimed = db.execute("UPDATE requests SET state = ? WHERE id = ? AND state = 'pending'",
+                         ("executing" if m[1] == "yes" else "rejected", n)).rowcount
+    row = db.execute("SELECT * FROM requests WHERE id = ?", (n,)).fetchone()
+    store.audit("answer", id=n, answer=m[1], accepted=bool(claimed))
+    if row is None:
+        return f"There is no request {n}."
+    if not claimed:
+        extra = " Check if the change is there, then ask again." if row["state"] == "unknown" else ""
+        return f"Request {n} is {row['state']}. I did nothing.{extra}"
+    if m[1] == "no":
+        return f"Request {n} is rejected."
+    try:
+        result = execute(n, row["kind"], json.loads(row["payload"]))
+    except OsaTimeout as e:
+        _set(db, n, "unknown", str(e))
+        return f"❓ Request {n}: {e} The change can be complete or not. Check it before you ask again."
+    except Exception as e:
+        detail = str(e) if isinstance(e, UserError) else type(e).__name__
+        _set(db, n, "failed", detail)
+        return f"❌ Request {n} failed: {detail}"
+    _set(db, n, "done", result)
+    return f"✅ Request {n}: {result}"

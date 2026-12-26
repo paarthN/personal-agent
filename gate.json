@@ -1,5 +1,5 @@
 {
-  "done": 3,
+  "done": 7,
   "required": {
     "0": [
       "test_green_passes",
@@ -34,6 +34,39 @@
       "test_timeout_and_permission_errors_are_clear",
       "test_events_are_sorted_with_unique_ids",
       "test_scripts_compile"
+    ],
+    "4": [
+      "test_nothing_changes_without_yes",
+      "test_numbers_work_one_time_only",
+      "test_crash_gives_unknown_and_no_second_run",
+      "test_edit_shows_diff_keeps_backup_and_mode",
+      "test_changed_file_is_not_overwritten",
+      "test_untrusted_text_cannot_approve",
+      "test_events_have_no_guests_and_edits_keep_the_length",
+      "test_each_step_is_logged"
+    ],
+    "5": [
+      "test_sent_text_is_equal_to_the_approved_text",
+      "test_all_recipients_are_shown",
+      "test_timeout_gives_unknown",
+      "test_bad_addresses_and_hidden_text_are_rejected"
+    ],
+    "6": [
+      "test_due_one_time_each_day_also_after_a_late_wake",
+      "test_core_sends_one_brief_after_sleep_and_restart",
+      "test_brief_has_no_tools_and_only_real_lines",
+      "test_brief_survives_failed_sources",
+      "test_launchd_files_are_valid"
+    ],
+    "7": [
+      "test_reads_only_my_new_texts",
+      "test_no_loop_and_one_reply_for_duplicates",
+      "test_crash_keeps_texts_and_never_sends_twice",
+      "test_backlog_after_sleep_is_in_order",
+      "test_both_text_formats",
+      "test_no_text_looks_like_a_link",
+      "test_rate_limit_stops_until_start",
+      "test_bridge_is_off_by_default"
     ]
   },
   "evals": [

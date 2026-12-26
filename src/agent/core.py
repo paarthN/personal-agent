@@ -2,8 +2,9 @@
 import asyncio
 import fcntl
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
-from agent import claude, memory, store
+from agent import approvals, brief, claude, executor, memory, store
 
 Answer = Callable[[str], Awaitable[str]]
 
@@ -15,6 +16,8 @@ async def reply_to(db, text: str, answer: Answer) -> str:
         return "Paused. Send start to continue." if command == "stop" else "Started."
     if store.get_setting(db, "paused") == "1":
         return "Paused. Send start to continue."
+    if (reply := approvals.decide(db, command, executor.run)) is not None:
+        return reply
     if (reply := memory.command(command)) is not None:
         claude.reset_session(db)  # an old session could still contain a forgotten memory
         return reply
@@ -29,12 +32,16 @@ async def step(db, answer: Answer) -> bool:
     text = store.next_text(db)
     if text is None:
         return False
+    store.set_setting(db, "last_channel", text["channel"])
     store.finish(db, text, await reply_to(db, text["text"], answer))
     return True
 
 
 async def run(db, answer: Answer) -> None:
     while True:
+        now = datetime.now().astimezone()
+        if brief.due(now, store.get_setting(db, "last_brief")) and store.get_setting(db, "paused") != "1":
+            await brief.send(db, now)
         if not await step(db, answer):
             await asyncio.sleep(0.3)
 
@@ -48,6 +55,7 @@ def main() -> None:
         raise SystemExit("The core already runs.")
     try:
         db = store.open_db()
+        approvals.recover(db)
         asyncio.run(run(db, claude.make_answer(db)))
     except KeyboardInterrupt:
         pass

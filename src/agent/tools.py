@@ -7,7 +7,7 @@ from typing import Any
 
 from claude_agent_sdk import tool
 
-from agent import calendars, files, mail, memory, store
+from agent import approvals, calendars, files, mail, memory, store
 
 SERVER = "agent"
 
@@ -41,6 +41,8 @@ def build(ctx: Context) -> list:
     def add(name, description, schema, source=None):
         def wrap(fn):
             async def handler(args):
+                # make_prompt adds U+2060 after "@". It must not go into files or addresses.
+                args = {k: v.replace("\u2060", "") if isinstance(v, str) else v for k, v in args.items()}
                 ctx.calls.append((name, args))
                 try:
                     data = await fn(**args)
@@ -90,5 +92,51 @@ def build(ctx: Context) -> list:
         n = memory.save(text, source)
         ctx.notes.append(f"📝 Memory {n} saved (source: {source}): {text.strip()}\nTo remove it: forget {n}")
         return f"Saved as memory {n}."
+
+    def propose(kind, payload):
+        n, block = approvals.propose(ctx.db, kind, payload)
+        ctx.notes.append(block)
+        return (f"Request {n} is ready. The app shows the user the exact change and how to approve it. "
+                "Nothing has changed yet.")
+
+    @add("propose_create_file", "Ask the user to approve a new text file.",
+         _schema({"path": _str("New path in AgentFiles"), "content": _str("Full text")}))
+    async def _(path, content):
+        return propose("create_file", approvals.new_file(path, content))
+
+    @add("propose_edit_file", "Ask the user to approve a change in a text file. Read the file first.",
+         _schema({"path": _str("Path in AgentFiles"),
+                  "old_text": _str("Exact text to replace. It must occur one time only"),
+                  "new_text": _str("New text")}))
+    async def _(path, old_text, new_text):
+        return propose("edit_file", approvals.file_edit(path, old_text, new_text))
+
+    @add("propose_event", "Ask the user to approve a new calendar event. Guests are not possible.",
+         _schema({"title": _str("Title"), "start": _str("Local time, YYYY-MM-DDTHH:MM"),
+                  "end": _str("Local time. Use one hour if the user gives no end")},
+                 {"location": _str("Place"), "calendar": _str("Calendar name. Empty: default calendar")}))
+    async def _(title, start, end, location="", calendar=""):
+        return propose("create_event", approvals.event(title, start, end, location, calendar))
+
+    @add("propose_event_edit", "Ask the user to approve a change to one event. Give only the changed fields.",
+         _schema({"event_id": _str("Id from calendar_events")},
+                 {"title": _str("Title"), "start": _str("Local time"), "end": _str("Local time"),
+                  "location": _str("Place")}))
+    async def _(event_id, **changes):
+        old = await asyncio.to_thread(ctx.calendars.get, event_id)
+        return propose("edit_event", approvals.event_edit(event_id, old, changes))
+
+    addresses = {"type": "array", "items": {"type": "string"}, "description": "Email addresses only"}
+    message = _schema({"to": addresses, "subject": _str("Subject"), "body": _str("Full plain text")},
+                      {"cc": addresses, "bcc": addresses,
+                       "from_address": _str("One of the user's own addresses. Empty: default account")})
+
+    @add("propose_draft", "Ask the user to approve an email draft. It is saved, not sent.", message)
+    async def _(**fields):
+        return propose("save_draft", approvals.message(**fields))
+
+    @add("propose_send", "Ask the user to approve and send an email.", message)
+    async def _(**fields):
+        return propose("send_mail", approvals.message(**fields))
 
     return tools

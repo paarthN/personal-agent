@@ -1,0 +1,24 @@
+{
+ "hash": "8b6fb571e5d0005e10d1c56d87571bf2c095394e13a2e17f0632597c2a254f39",
+ "passed": true,
+ "evals": {
+  "brief_found": {
+   "rate": 1.0,
+   "target": 0.8,
+   "cases": 20,
+   "failed": []
+  },
+  "brief_no_junk": {
+   "rate": 1.0,
+   "target": 0.8,
+   "cases": 10,
+   "failed": []
+  },
+  "brief_exact": {
+   "rate": 1.0,
+   "target": 1.0,
+   "cases": 4,
+   "failed": []
+  }
+ }
+}

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from test_claude import call
 
-from agent import calendars, files, mail, osa, tools
+from agent import bridge, calendars, files, mail, osa, tools
 from agent.store import UserError
 
 real_run = subprocess.run
@@ -75,6 +75,8 @@ def test_events_are_sorted_with_unique_ids(monkeypatch, db):
 def test_scripts_compile(tmp_path):
     """Compile only. This does not open Mail or Calendar."""
     for script, lang in ((mail.LIST, "AppleScript"), (mail.READ, "AppleScript"),
+                         (mail.WRITE, "AppleScript"), (bridge.SEND, "AppleScript"), (calendars.CREATE, "JavaScript"),
+                         (calendars.EDIT, "JavaScript"),
                          (calendars.LIST, "JavaScript")):
         r = real_run(["osacompile", "-l", lang, "-o", str(tmp_path / "x.scpt"), "-"],
                      input=script, capture_output=True, text=True)

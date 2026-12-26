@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS outbox(
   text TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'new',            -- new, sending, sent
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS requests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,         -- AUTOINCREMENT: numbers are never used again
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',        -- pending, executing, done, failed, unknown, expired, rejected
+  created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -83,6 +89,15 @@ def get_setting(db, key: str, default: str = "") -> str:
 def set_setting(db, key: str, value: str) -> None:
     db.execute("INSERT INTO settings VALUES (?, ?)"
                " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+def push(db, text: str, key: str, value: str) -> None:
+    """Queue a message that the agent starts, and save a setting with it."""
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        db.execute("INSERT INTO outbox(channel, text) VALUES (?, ?)",
+                   (get_setting(db, "last_channel", "terminal"), text))
+        set_setting(db, key, value)
 
 
 class UserError(Exception):

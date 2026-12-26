@@ -61,6 +61,41 @@ on run argv
 end run
 """
 
+WRITE = """
+on run argv
+  set {act, fromAddress, subj, body, nTo, nCc, nBcc} to items 1 thru 7 of argv
+  set addresses to {}
+  if (count of argv) > 7 then set addresses to items 8 thru -1 of argv
+  with timeout of 50 seconds
+    tell application "Mail"
+      set m to make new outgoing message with properties {subject:subj, content:body, visible:false}
+      try
+        set message signature of m to missing value
+      end try
+      if fromAddress is not "" then set sender of m to fromAddress
+      set i to 0
+      repeat with a in addresses
+        set i to i + 1
+        tell m
+          if i <= (nTo as integer) then
+            make new to recipient at end of to recipients with properties {address:(a as text)}
+          else if i <= (nTo as integer) + (nCc as integer) then
+            make new cc recipient at end of cc recipients with properties {address:(a as text)}
+          else
+            make new bcc recipient at end of bcc recipients with properties {address:(a as text)}
+          end if
+        end tell
+      end repeat
+      if act is "send" then
+        if not (send m) then error "Mail did not send the message."
+      else
+        save m
+      end if
+    end tell
+  end timeout
+end run
+"""
+
 
 def inbox(limit: int = 100) -> list[dict]:
     """The newest inbox messages of each account."""
@@ -87,3 +122,10 @@ def read(message_id: str) -> dict:
     when, sender, to, subject, body = osascript(READ, account, num).split(FIELD, 4)
     return {"date": when, "from": sender, "to": to.strip(", "), "subject": subject,
             "body": body[:MAX_BODY]}
+
+
+def write(action: str, message: dict) -> None:
+    """Send or save the exact approved message. Only the executor calls this."""
+    to, cc, bcc = message["to"], message["cc"], message["bcc"]
+    osascript(WRITE, action, message["from"], message["subject"], message["body"],
+              str(len(to)), str(len(cc)), str(len(bcc)), *to, *cc, *bcc)

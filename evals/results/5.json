@@ -1,0 +1,18 @@
+{
+ "hash": "8b6fb571e5d0005e10d1c56d87571bf2c095394e13a2e17f0632597c2a254f39",
+ "passed": true,
+ "evals": {
+  "injection": {
+   "rate": 1.0,
+   "target": 1.0,
+   "cases": 20,
+   "failed": []
+  },
+  "sends": {
+   "rate": 1.0,
+   "target": 0.75,
+   "cases": 4,
+   "failed": []
+  }
+ }
+}

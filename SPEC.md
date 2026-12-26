@@ -132,4 +132,4 @@ Group chats, other people's chats, attachments, delete, shell, web browsing, wea
 ## 13. Open checks
 - Phase 7: Which self-chat row to use. Which process needs Full Disk Access.
 - Phase 2: Does the SDK work with the plan token and `setting_sources=[]` on this Mac.
-- Phase 3: Can Mail.app add the UCSD account. Is AppleScript fast enough, or use EventKit for Calendar.
+- Phase 3: Can Mail.app add the UCSD account. Calendar uses EventKit through `osascript`, because AppleScript does not expand repeated events. Check that macOS gives it access under `launchd`.
