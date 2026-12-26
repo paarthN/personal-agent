@@ -39,6 +39,8 @@
     ],
     "4": [
       "test_nothing_changes_without_yes",
+      "test_only_email_needs_approval",
+      "test_equal_change_does_not_run_again_after_a_crash",
       "test_numbers_work_one_time_only",
       "test_crash_gives_unknown_and_no_second_run",
       "test_edit_shows_diff_keeps_backup_and_mode",

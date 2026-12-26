@@ -67,4 +67,5 @@ def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
 
     return tools.Context(db, mail=SimpleNamespace(
         search=search, read=read, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
-                         calendars=SimpleNamespace(events=list_events, get=get))
+                         calendars=SimpleNamespace(events=list_events, get=get),
+                         execute=lambda n, kind, payload: "Done.")  # never the real Calendar or Mail

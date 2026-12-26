@@ -2,25 +2,27 @@
 import asyncio
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from claude_agent_sdk import tool
 
-from agent import approvals, calendars, files, mail, memory, store
+from agent import approvals, calendars, executor, files, mail, memory, store
 
 SERVER = "agent"
 
 
 @dataclass
 class Context:
-    """State of one answer. Evals replace `mail` and `calendars` with fakes."""
+    """State of one answer. Evals replace `mail`, `calendars` and `execute` with fakes."""
     db: sqlite3.Connection
     sources: set[str] = field(default_factory=set)  # untrusted sources read in this session
     notes: list[str] = field(default_factory=list)  # code adds these to the reply
     calls: list[tuple[str, dict]] = field(default_factory=list)
     mail: Any = mail
     calendars: Any = calendars
+    execute: Callable[[int, str, dict], str] = executor.run
 
     def source(self) -> str:
         return ", ".join(["my texts", *sorted(self.sources)])
@@ -93,38 +95,43 @@ def build(ctx: Context) -> list:
         ctx.notes.append(f"📝 Memory {n} saved (source: {source}): {text.strip()}\nTo remove it: forget {n}")
         return f"Saved as memory {n}."
 
+    def change(kind, payload):
+        result, block = approvals.run_now(ctx.db, kind, payload, ctx.execute)
+        ctx.notes.append(block)
+        return f"{result} The app shows this result to the user."
+
     def propose(kind, payload):
         n, block = approvals.propose(ctx.db, kind, payload)
         ctx.notes.append(block)
         return (f"Request {n} is ready. The app shows the user the exact change and how to approve it. "
                 "Nothing has changed yet.")
 
-    @add("propose_create_file", "Ask the user to approve a new text file.",
+    @add("create_file", "Create a new text file.",
          _schema({"path": _str("New path in AgentFiles"), "content": _str("Full text")}))
     async def _(path, content):
-        return propose("create_file", approvals.new_file(path, content))
+        return change("create_file", approvals.new_file(path, content))
 
-    @add("propose_edit_file", "Ask the user to approve a change in a text file. Read the file first.",
+    @add("edit_file", "Change a text file. Read the file first.",
          _schema({"path": _str("Path in AgentFiles"),
                   "old_text": _str("Exact text to replace. It must occur one time only"),
                   "new_text": _str("New text")}))
     async def _(path, old_text, new_text):
-        return propose("edit_file", approvals.file_edit(path, old_text, new_text))
+        return change("edit_file", approvals.file_edit(path, old_text, new_text))
 
-    @add("propose_event", "Ask the user to approve a new calendar event. Guests are not possible.",
+    @add("create_event", "Create a calendar event. Guests are not possible.",
          _schema({"title": _str("Title"), "start": _str("Local time, YYYY-MM-DDTHH:MM"),
                   "end": _str("Local time. Use one hour if the user gives no end")},
                  {"location": _str("Place"), "calendar": _str("Calendar name. Empty: default calendar")}))
     async def _(title, start, end, location="", calendar=""):
-        return propose("create_event", approvals.event(title, start, end, location, calendar))
+        return change("create_event", approvals.event(title, start, end, location, calendar))
 
-    @add("propose_event_edit", "Ask the user to approve a change to one event. Give only the changed fields.",
+    @add("edit_event", "Change one event. Give only the changed fields.",
          _schema({"event_id": _str("Id from calendar_events")},
                  {"title": _str("Title"), "start": _str("Local time"), "end": _str("Local time"),
                   "location": _str("Place")}))
     async def _(event_id, **changes):
         old = await asyncio.to_thread(ctx.calendars.get, event_id)
-        return propose("edit_event", approvals.event_edit(event_id, old, changes))
+        return change("edit_event", approvals.event_edit(event_id, old, changes))
 
     addresses = {"type": "array", "items": {"type": "string"}, "description": "Email addresses only"}
     message = _schema({"to": addresses, "subject": _str("Subject"), "body": _str("Full plain text")},
@@ -135,9 +142,9 @@ def build(ctx: Context) -> list:
         sender = await asyncio.to_thread(ctx.mail.sender, fields.pop("from_address", ""))
         return approvals.message(**fields, from_address=sender)
 
-    @add("propose_draft", "Ask the user to approve an email draft. It is saved, not sent.", message)
+    @add("save_draft", "Save an email draft. It is not sent.", message)
     async def _(**fields):
-        return propose("save_draft", await email(fields))
+        return change("save_draft", await email(fields))
 
     @add("propose_send", "Ask the user to approve and send an email.", message)
     async def _(**fields):

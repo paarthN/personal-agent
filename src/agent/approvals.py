@@ -1,4 +1,6 @@
-"""Numbered requests. Plain code, not the model, reads `yes N` and `no N`."""
+"""Changes with numbers. Sending email waits for `yes N`; other changes run immediately (SPEC 5).
+
+Plain code, not the model, reads `yes N` and `no N`."""
 import difflib
 import hashlib
 import json
@@ -14,6 +16,7 @@ from agent.store import UserError
 
 MAX_AGE = 24 * 3600
 MAX_TEXT = 20_000
+REPEAT = 600  # seconds in which an equal change does not run again
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 
 
@@ -149,14 +152,35 @@ def decide(db, command: str, execute: Callable[[int, str, dict], str], now: floa
         return f"Request {n} is {row['state']}. I did nothing.{extra}"
     if m[1] == "no":
         return f"Request {n} is rejected."
+    return _execute(db, n, row["kind"], json.loads(row["payload"]), execute, f"Request {n}")
+
+
+def _execute(db, n: int, kind: str, payload: dict, execute: Callable, label: str) -> str:
     try:
-        result = execute(n, row["kind"], json.loads(row["payload"]))
+        result = execute(n, kind, payload)
     except OsaTimeout as e:
         _set(db, n, "unknown", str(e))
-        return f"❓ Request {n}: {e} The change can be complete or not. Check it before you ask again."
+        return f"❓ {label}: {e} The change can be complete or not. Check it before you ask again."
     except Exception as e:
         detail = str(e) if isinstance(e, UserError) else type(e).__name__
         _set(db, n, "failed", detail)
-        return f"❌ Request {n} failed: {detail}"
+        return f"❌ {label} failed: {detail}"
     _set(db, n, "done", result)
-    return f"✅ Request {n}: {result}"
+    return f"✅ {label}: {result}"
+
+
+def run_now(db, kind: str, payload: dict, execute: Callable[[int, str, dict], str],
+            now: float | None = None) -> tuple[str, str]:
+    """Make a change without approval. Return the result and the text to show."""
+    if kind == "send_mail":
+        raise UserError("Sending email needs approval.")
+    text, data, now = describe(kind, payload), json.dumps(payload), now or time.time()
+    # After a crash the core reads the same text again. An equal change must not run two times.
+    if db.execute("SELECT 1 FROM requests WHERE kind = ? AND payload = ? AND created_at > ? "
+                  "AND state IN ('executing', 'done', 'unknown')", (kind, data, now - REPEAT)).fetchone():
+        raise UserError("I ran this same change a short time ago. I did not run it again. Check if it is there.")
+    n = db.execute("INSERT INTO requests(kind, payload, state, created_at) VALUES (?, ?, 'executing', ?)",
+                   (kind, data, now)).lastrowid
+    store.audit("direct", id=n, kind=kind, payload=payload)
+    result = _execute(db, n, kind, payload, execute, f"Change {n}")
+    return result, f"{result}\n{text}"
