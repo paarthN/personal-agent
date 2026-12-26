@@ -70,6 +70,14 @@ def test_brief_survives_failed_sources(db):
     assert asyncio.run(brief.compose(ctx, at(25, 8))).count("Not available: macOS blocks access.") == 2
 
 
+def test_equal_lines_show_one_time(db):
+    day = {"title": "Christmas Day", "start": "2026-12-25T00:00", "all_day": True, "location": ""}
+    alert = {"from": "Google <g@x>", "subject": "Security alert"}
+    text = asyncio.run(brief.compose(context(db, [alert] * 3, [day] * 3), at(25, 8),
+                                     fake_claude(result="[1, 2, 3]")))
+    assert text.count("Christmas Day") == 1 and text.count("Security alert") == 1
+
+
 def test_launchd_files_are_valid():
     data = plistlib.loads((LAUNCHD / "agent.plist").read_bytes())
     assert data["ProgramArguments"] == ["__ROOT__/.venv/bin/agent-__PART__"]

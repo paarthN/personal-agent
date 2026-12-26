@@ -52,6 +52,8 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
         mails = mails or ["- None"]
     except UserError as e:
         mails = [f"- Not available: {e}"]
+    # Calendars can share a holiday, and a sender can repeat a mail: show equal lines one time.
+    events, mails = list(dict.fromkeys(events)), list(dict.fromkeys(mails))
     requests = [f"- {r}" for r in approvals.pending(ctx.db)] or ["- None"]
     return "\n".join([f"☀️ Brief for {now:%A %Y-%m-%d}", "", "Events today:", *events, "",
                       "Important unread mail:", *mails, "", "Open requests:", *requests])
