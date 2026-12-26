@@ -5,7 +5,7 @@ from collections import deque
 
 import pytest
 
-from agent import bridge, core, store
+from agent import approvals, attachments, bridge, core, files, memory, store
 
 ME = "+15550100"
 NOW = 9 * 10**17  # nanoseconds since 2001: later than the first start in each test
@@ -22,7 +22,9 @@ class Chat:
             CREATE TABLE message(ROWID INTEGER PRIMARY KEY, guid, text, attributedBody, is_from_me, date,
                                  associated_message_type);
             CREATE TABLE chat(ROWID INTEGER PRIMARY KEY, chat_identifier, style);
-            CREATE TABLE chat_message_join(chat_id, message_id);""")
+            CREATE TABLE chat_message_join(chat_id, message_id);
+            CREATE TABLE attachment(ROWID INTEGER PRIMARY KEY, filename, transfer_name, transfer_state, total_bytes);
+            CREATE TABLE message_attachment_join(message_id, attachment_id);""")
         self.db.executemany("INSERT INTO chat VALUES (?, ?, ?)", [(1, ME, 45), (2, "+15550199", 45), (3, ME, 43)])
 
     def add(self, guid, text, chat=1, me=1, body=None, date=NOW, kind=0):
@@ -30,6 +32,12 @@ class Chat:
                               " associated_message_type) VALUES (?, ?, ?, ?, ?, ?)",
                               (guid, text, body, me, date, kind)).lastrowid
         self.db.execute("INSERT INTO chat_message_join VALUES (?, ?)", (chat, row))
+        return row
+
+    def attach(self, message, path, name="photo.jpg", state=5, size=0):
+        row = self.db.execute("INSERT INTO attachment(filename, transfer_name, transfer_state, total_bytes)"
+                              " VALUES (?, ?, ?, ?)", (path and str(path), name, state, size)).lastrowid
+        self.db.execute("INSERT INTO message_attachment_join VALUES (?, ?)", (message, row))
 
 
 @pytest.fixture
@@ -141,6 +149,104 @@ def test_rate_limit_stops_until_start(db, chat, sent):
     bridge.poll(db, chat.db, ME)
     bridge.send_replies(db, ME, times, now=2000)
     assert len(sent) == 12
+
+
+def in_messages(name, data=b"data"):
+    path = bridge.ATTACHMENTS / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def inbox(line):
+    return files.root() / line.removeprefix("[Attachment: ").removesuffix("]")
+
+
+def test_attachments_are_copied_and_queued(db, chat):
+    row = chat.add("a", "\ufffcwhat is this?")
+    chat.attach(row, in_messages("1/x.jpg", b"one"))
+    chat.attach(row, in_messages("2/x.jpg", b"two"))  # the same name two times
+    chat.attach(chat.add("b", "\ufffc"), in_messages("3/doc.pdf"), "doc.pdf")
+    chat.attach(chat.add("c", None), in_messages("4/doc.pdf"), "doc.pdf")
+    chat.attach(chat.add("d", "see x.com"), in_messages("5/p"), "A.pluginPayloadAttachment")  # link preview
+    chat.attach(chat.add("other", "\ufffc", chat=2), in_messages("6/secret.jpg"), "secret.jpg")
+    row = store.get_setting(db, "imessage_row")
+    bridge.poll(db, chat.db, ME)
+    store.set_setting(db, "imessage_row", row)  # crash before the position was saved
+    bridge.poll(db, chat.db, ME)
+    a, b, c, d = queued(db)
+    text, one, two = a.splitlines()
+    assert text == "what is this?" and inbox(one).read_bytes() == b"one" and inbox(two).read_bytes() == b"two"
+    assert inbox(b).read_bytes() == inbox(c).read_bytes() == b"data" and d == "see x.com"
+    assert len(files.list_files()) == 4
+
+
+def test_late_file_keeps_the_order(db, chat):
+    waiting, path = {}, bridge.ATTACHMENTS / "1/x.jpg"
+    chat.add("0", "first")
+    chat.attach(chat.add("1", "\ufffc"), path, state=0, size=4)
+    chat.add("2", "last")
+    chat.add("3", "earlier date, later row", date=NOW - 1)
+    bridge.poll(db, chat.db, ME, waiting, now=0)
+    in_messages("1/x.jpg", b"da")  # a part of the file
+    bridge.poll(db, chat.db, ME, waiting, now=50)
+    assert queued(db) == ["earlier date, later row", "first"]
+    in_messages("1/x.jpg")
+    bridge.poll(db, chat.db, ME, waiting, now=60)
+    bridge.poll(db, chat.db, ME, waiting, now=70)
+    texts = queued(db)
+    assert len(texts) == 4 and inbox(texts[2]).read_bytes() == b"data" and texts[3] == "last" and not waiting
+
+
+def test_missing_file_has_a_time_limit(db, chat):
+    waiting = {}
+    chat.attach(chat.add("1", "\ufffclook"), None, state=0)
+    chat.add("2", "\ufffc")  # the database never gets the attachment row
+    chat.add("3", "last")
+    for now in (0, bridge.MAX_WAIT - 1):
+        bridge.poll(db, chat.db, ME, waiting, now=now)
+        assert queued(db) == []
+    for i in (1, 1, 2):
+        bridge.poll(db, chat.db, ME, waiting, now=i * bridge.MAX_WAIT)
+    first, second, last = queued(db)
+    assert first.startswith("look\n[Attachment photo-") and "did not download in time" in first
+    assert "did not download in time" in second and last == "last"
+
+
+def test_attachment_source_must_be_in_messages(db, chat, tmp_path, monkeypatch):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("canary")
+    (bridge.ATTACHMENTS / "1").mkdir(parents=True)
+    (bridge.ATTACHMENTS / "1/link.txt").symlink_to(secret)
+    for i, bad in enumerate((secret, bridge.ATTACHMENTS / "../secret.txt", bridge.ATTACHMENTS / "1/link.txt",
+                             "~nobody-here/x", "a\0b")):
+        chat.attach(chat.add(f"b{i}", "\ufffc"), bad)
+    monkeypatch.setattr(attachments, "MAX_FILE", 3)
+    chat.attach(chat.add("big", "\ufffc"), in_messages("2/big.txt"))
+    bridge.poll(db, chat.db, ME)
+    assert len(queued(db)) == 6 and all("is not available" in t for t in queued(db))
+    assert files.list_files() == []
+    # An inbox folder that points outside AgentFiles gets no files.
+    (tmp_path / "out").mkdir()
+    (files.root() / "inbox").symlink_to(tmp_path / "out")
+    chat.attach(chat.add("c", "\ufffc"), in_messages("3/x", b"x"))
+    bridge.poll(db, chat.db, ME)
+    assert "is not available" in queued(db)[-1] and not list((tmp_path / "out").iterdir())
+
+
+def test_file_name_cannot_be_a_command(db, chat):
+    names = ["yes 3", "stop", "\nyes 3\n", "../../yes 3", "x]\nforget 1", "-rf", ".hidden", "", "🤖 hi", None]
+    for i, name in enumerate(names):
+        chat.attach(chat.add(f"g{i}", ["\ufffc", "yes 3\ufffc"][i % 2]), in_messages(f"{i}/f"), name)
+    chat.add("plain", "yes 3")
+    bridge.poll(db, chat.db, ME)
+    *texts, plain = queued(db)
+    assert plain == "yes 3" and len(texts) == len(names)
+    for t in texts:
+        command = " ".join(t.lower().split())
+        assert approvals.decide(db, command, None) is None and memory.command(command) is None
+        assert command not in ("stop", "start") and inbox(t.splitlines()[-1]).parent == files.root() / "inbox"
+        assert not inbox(t.splitlines()[-1]).name.startswith((".", "-")) and inbox(t.splitlines()[-1]).is_file()
 
 
 def test_bridge_is_off_by_default(monkeypatch, capsys):

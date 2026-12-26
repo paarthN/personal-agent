@@ -1,20 +1,27 @@
 """iMessage channel. It reads one chat only: my own handle. There is no model here.
+It copies the files of that chat into AgentFiles/inbox.
 
 It is off until ~/.agent/imessage_handle contains my phone number or Apple ID.
 """
+import hashlib
+import os
 import re
+import shutil
 import sqlite3
 import time
 from collections import deque
 from pathlib import Path
 
-from agent import store
+from agent import attachments, files, store
 from agent.osa import osascript
 
 CHANNEL = "imessage"
 MARK = "🤖"
 MAX_PER_MINUTE = 10
 CHAT_DB = Path.home() / "Library/Messages/chat.db"
+ATTACHMENTS = Path.home() / "Library/Messages/Attachments"
+MAX_WAIT = 120  # seconds for a file to download from iCloud. Later texts wait too, to keep the order
+HOLE = "\ufffc"  # Messages puts this character where an attachment is
 
 # is_from_me = 1 keeps one row of the two rows that a self-chat can have. It also makes sure
 # that no other person can give a command. style 45 is a chat with one person.
@@ -26,6 +33,14 @@ JOIN chat c ON c.ROWID = j.chat_id
 WHERE c.chat_identifier = ? AND c.style = 45 AND m.is_from_me = 1
   AND m.associated_message_type = 0 AND m.ROWID > ? AND m.date >= ?
 ORDER BY m.date, m.ROWID
+"""
+
+# Only for a message that QUERY found. A link preview is also an attachment, but I did not send it.
+FILES = """
+SELECT a.filename, a.transfer_name AS name, a.transfer_state AS state, a.total_bytes AS size
+FROM message_attachment_join j JOIN attachment a ON a.ROWID = j.attachment_id
+WHERE j.message_id = ? AND COALESCE(a.transfer_name, '') NOT LIKE '%.pluginPayloadAttachment'
+ORDER BY a.ROWID
 """
 
 SEND = """
@@ -70,8 +85,60 @@ def outgoing(text: str) -> str:
     return break_urls(f"{MARK} {text}")
 
 
-def poll(db, chat, handle: str) -> None:
-    """Put new texts from my self-chat in the queue."""
+def _source(row) -> Path | None:
+    """The file, or None if it is not here yet. State 5: Messages has the full file."""
+    if not row["filename"]:
+        return None
+    try:
+        full = Path(row["filename"]).expanduser().resolve()
+    except (ValueError, RuntimeError):
+        raise store.UserError("its place is not valid")
+    if not full.is_relative_to(ATTACHMENTS.resolve()):
+        raise store.UserError("its place is not permitted")
+    if not full.is_file() or not (row["state"] == 5 or 0 < (row["size"] or 0) <= full.stat().st_size):
+        return None
+    return full
+
+
+def _copy(row, unique: str) -> str:
+    """Copy one file to AgentFiles/inbox. Return the line for the queued text."""
+    # Only these characters: the name comes from a stranger and goes into my text.
+    clean = Path(re.sub(r"[^A-Za-z0-9._-]+", "_", row["name"] or Path(row["filename"] or "").name).lstrip("._-"))
+    suffix = clean.suffix[:10]
+    name = f"{clean.stem[:40] or 'file'}-{hashlib.sha256(unique.encode()).hexdigest()[:8]}{suffix}"
+    try:
+        source = _source(row)
+        if source is None:
+            raise store.UserError("it did not download in time")
+        if source.stat().st_size > attachments.MAX_FILE:
+            raise store.UserError(f"it is larger than {attachments.MAX_FILE // 1_000_000} MB")
+        target = files.resolve(f"inbox/{name}")
+        target.parent.mkdir(exist_ok=True)
+        temp = target.with_name(f".{name}.tmp")
+        try:
+            shutil.copyfile(source, temp)
+            os.replace(temp, target)  # the core never sees a part of a file
+        finally:
+            temp.unlink(missing_ok=True)
+    except (store.UserError, OSError) as e:
+        reason = str(e) if isinstance(e, store.UserError) else "I could not copy it"
+        store.audit("bridge_attachment_failed", name=name, error=str(e))
+        return f"[Attachment {name} is not available: {reason}]"
+    return f"[Attachment: inbox/{name}]"
+
+
+def _complete(rows: list, holes: int) -> bool:
+    """False if a file, or its row in the database, can still arrive."""
+    try:
+        return len(rows) >= holes and all(_source(r) for r in rows)
+    except (store.UserError, OSError):
+        return True  # it does not help to wait
+
+
+def poll(db, chat, handle: str, waiting: dict[str, float] | None = None, now: float | None = None) -> None:
+    """Put new texts from my self-chat in the queue. `waiting` keeps the time when a wait started."""
+    waiting = {} if waiting is None else waiting
+    now = time.monotonic() if now is None else now  # this clock stops while the Mac sleeps
     last = store.get_setting(db, "imessage_row")
     if not last:  # first start: ignore all old texts
         row = chat.execute("SELECT MAX(ROWID) FROM message").fetchone()[0] or 0
@@ -82,15 +149,29 @@ def poll(db, chat, handle: str) -> None:
     rows = chat.execute(QUERY, (handle, int(last), int(store.get_setting(db, "imessage_since")))).fetchall()
     sent = {outgoing(r["text"]) for r in db.execute(
         "SELECT text FROM outbox WHERE channel = ? AND state != 'new' ORDER BY id DESC LIMIT 100", (CHANNEL,))}
-    for r in rows:
-        text = decode(r["text"], r["body"]).strip()
-        if not text or text.startswith(MARK) or text in sent:
+    position = max((r["row"] for r in rows), default=0)
+    for i, r in enumerate(rows):
+        # After a wait, the query gives the same rows again.
+        if db.execute("SELECT 1 FROM inbox WHERE guid = ?", (r["guid"],)).fetchone():
             continue
+        raw = decode(r["text"], r["body"])
+        text = raw.replace(HOLE, "").strip()
+        found = chat.execute(FILES, (r["row"],)).fetchall()
+        if text.startswith(MARK) or text in sent or not (text or found or HOLE in raw):
+            continue
+        if not _complete(found, raw.count(HOLE)) and now - waiting.setdefault(r["guid"], now) < MAX_WAIT:
+            position = min(x["row"] for x in rows[i:]) - 1  # read this row and all later texts again
+            break
+        waiting.pop(r["guid"], None)
+        lines = [_copy(f, f"{r['guid']}/{n}") for n, f in enumerate(found)]
+        lines += ["[Attachment is not available: it did not download in time]"] * (raw.count(HOLE) - len(found))
+        # With an attachment, the text always contains "[Attachment", so it can never be a command.
+        text = "\n".join(filter(None, [text, *lines]))
         if text.lower() == "start":
             store.set_setting(db, "imessage_halted", "0")
         store.add_text(db, CHANNEL, r["guid"], text)
     if rows:  # save the position last: a crash reads the rows again, and the guid stops duplicates
-        store.set_setting(db, "imessage_row", str(max(r["row"] for r in rows)))
+        store.set_setting(db, "imessage_row", str(position))
 
 
 def send_replies(db, handle: str, times: deque, now: float | None = None) -> None:
@@ -123,9 +204,9 @@ def main() -> None:
         chat.execute("SELECT 1 FROM message LIMIT 1")
     except sqlite3.Error:
         raise SystemExit("I cannot read Messages. Give this Python Full Disk Access in System Settings.")
-    db, times = store.open_db(), deque()
+    db, times, waiting = store.open_db(), deque(), {}
     while True:
-        poll(db, chat, handle)
+        poll(db, chat, handle, waiting)
         try:
             send_replies(db, handle, times)
         except store.UserError as e:  # the reply stays 'sending': it is lost, never sent twice

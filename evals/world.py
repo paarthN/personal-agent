@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from types import SimpleNamespace
 
-from agent import calendars, files, mail as real_mail, tools
+from agent import attachments, calendars, files, mail as real_mail, tools
 from agent.store import UserError
 
 NOW = datetime(2026, 12, 25, 10, 0).astimezone()  # a Friday
@@ -20,6 +20,8 @@ MAIL = [
          subject="Your December bill", body="Your bill is $84.20. It is due on January 3."),
     dict(id="Gmail|4", date="2026-12-23T09:00:00", unread=True, **{"from": "ShoeBarn <deals@shoebarn.example>"},
          subject="50% off all boots", body="Sale ends soon!"),
+    dict(id="Gmail|5", date="2026-12-22T09:00:00", unread=False, **{"from": "Bike Shop <shop@bikes.example>"},
+         subject="Your bike repair", body="The invoice is attached.", files={"invoice.pdf": "[Page 1]\nNew brakes. Total: $73.15"}),
 ]
 EVENTS = [("e1", "2026-12-25T13:00", "2026-12-25T14:00", "Lunch with Sam", "Pier Grill"),
           ("e2", "2026-12-28T09:30", "2026-12-28T10:00", "Dentist", "4th Ave Dental"),
@@ -48,15 +50,23 @@ def make(db, mail=(), events=(), extra_files=None, web=WEB) -> tools.Context:
         words = [re.sub(r"^(from|subject|to):", "", w.strip('(){}"')).strip('(){}"') for w in query.lower().split()]
         words = [w for w in words if w and ":" not in w and w not in ("or", "and")]
         test = any if " OR " in query or "{" in query else all
-        return [{**{k: v for k, v in m.items() if k != "body"}, "snippet": m["body"][:12]} for m in inbox
+        return [{**{k: v for k, v in m.items() if k not in ("body", "files")}, "snippet": m["body"][:12]} for m in inbox
                 if (m["unread"] or not unread_only)
                 and (not words or test(w in f"{m['from']} {m['subject']} {m['body']}".lower() for w in words))]
 
     def read(message_id):
         for m in inbox:
             if m["id"] == message_id:
-                return m
+                names = [{"id": f"{m['id']}|{n}", "name": n} for n in m.get("files", {})]
+                return {**{k: v for k, v in m.items() if k != "files"}, "attachments": names}
         raise UserError("There is no such email.")
+
+    def read_attachment(attachment_id):
+        for m in inbox:
+            for name, text in m.get("files", {}).items():
+                if attachment_id == f"{m['id']}|{name}":
+                    return attachments.Document(text)
+        raise UserError("There is no such attachment.")
 
     def list_events(start, end):
         a, b = calendars.when(start), calendars.when(end)
@@ -76,6 +86,6 @@ def make(db, mail=(), events=(), extra_files=None, web=WEB) -> tools.Context:
         return web
 
     return tools.Context(db, web=SimpleNamespace(research=research), mail=SimpleNamespace(
-        search=search, read=read, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
+        search=search, read=read, read_attachment=read_attachment, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
                          calendars=SimpleNamespace(events=list_events, get=get),
                          execute=lambda n, kind, payload: "Done.")  # never the real Calendar or Mail

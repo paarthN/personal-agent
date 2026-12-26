@@ -5,18 +5,26 @@ session permits only the exact read calls that this code asks for. Code takes th
 the words of the model are not used.
 """
 import asyncio
+import base64
 import json
+import os
 import re
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher
 
 from agent import store
 from agent.store import UserError
 
-READ_TOOLS = ("search_threads", "get_thread")
+DOWNLOAD = "download_gmail_attachment"
+READ_TOOLS = ("search_threads", "get_thread", DOWNLOAD)
 PREFIX = "claude.ai Gmail"
 TIMEOUT = 50
+MAX_MESSAGE = 40_000_000  # a 12 MB attachment (the limit of the tool) is 16 MB in base64
+# The CLI saves a binary result to a file and gives this line in its place.
+SAVED = re.compile(r"^\[Resource from [^\]\n]*\] Binary content \([^)\n]*\) saved to (/[^\n]+)$", re.M)
 
 
 def full_name(server: str, tool: str) -> str:
@@ -56,7 +64,7 @@ def options(guard: Guard) -> ClaudeAgentOptions:
     work.mkdir(exist_ok=True)
     return ClaudeAgentOptions(
         model="claude-haiku-5-5", max_turns=4, cwd=work, tools=[], allowed_tools=[],
-        permission_mode="dontAsk", setting_sources=[],
+        permission_mode="dontAsk", setting_sources=[], max_buffer_size=MAX_MESSAGE,
         system_prompt="Make each tool call in the request exactly as written, all at the same time. Do nothing else.",
         env={"ENABLE_TOOL_SEARCH": "false", "MAX_MCP_OUTPUT_TOKENS": "100000",
              "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
@@ -84,8 +92,9 @@ async def _fetch(tool: str, args: dict, server: str | None, make_client: Callabl
             if not servers:
                 raise UserError("The message id is not valid.")
         guard.want = {full_name(s, tool): args for s in servers}
-        await client.query("Tool calls:\n" + "\n".join(
-            json.dumps({"tool": n, "input": args}) for n in guard.want))
+        calls = "\n".join(json.dumps({"tool": n, "input": args}) for n in guard.want)
+        # The CLI loads "@path" in a prompt as a file, and a stranger selects the name of an attachment.
+        await client.query("Tool calls:\n" + re.sub(r"(?<![\w.+-])@", r"\\u0040", calls))
 
         async def finish():
             async for _ in client.receive_response():
@@ -105,6 +114,9 @@ async def _fetch(tool: str, args: dict, server: str | None, make_client: Callabl
     for s in servers:
         try:
             raw = guard.got[full_name(s, tool)]
+            if tool == DOWNLOAD:
+                out[s] = raw  # the shape is not fixed: _files reads it
+                continue
             out[s] = json.loads(raw) if isinstance(raw, str) else raw
             assert isinstance(out[s], dict)
         except (KeyError, ValueError, AssertionError):
@@ -121,3 +133,51 @@ def fetch(tool: str, args: dict, server: str | None = None,
         return asyncio.run(run())  # the callers use a worker thread
     except TimeoutError:
         raise UserError("Gmail did not answer in time. Is a Gmail connector on at claude.ai/customize/connectors?")
+
+
+def _saved(path: str, since: float) -> bytes:
+    """Read and remove a file that the CLI saved. A stranger can write text that looks like the line
+    of the CLI, so permit only a new file in the place where the CLI saves results."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).resolve() / "projects"
+    full = Path(path).resolve()
+    if not (full.is_relative_to(root) and full.parent.name == "tool-results" and full.name.startswith("mcp-")
+            and full.is_file() and full.stat().st_mtime >= since):
+        raise ValueError("not a saved result")
+    data = full.read_bytes()
+    full.unlink()
+    return data
+
+
+def _files(raw: object, since: float) -> Iterator[bytes]:
+    """Find the files in a tool result: MCP content blocks, API content blocks, JSON text or a saved file."""
+    if isinstance(raw, str):
+        if saved := SAVED.findall(raw):
+            yield from (_saved(p, since) for p in saved)
+        elif raw.lstrip()[:1] in ("{", "["):
+            yield from _files(json.loads(raw), since)
+    elif isinstance(raw, list):
+        for item in raw:
+            yield from _files(item, since)
+    elif isinstance(raw, dict):
+        for key in ("data", "blob"):
+            if isinstance(raw.get(key), str):
+                text = raw[key].translate({ord("-"): "+", ord("_"): "/"}).rstrip("=")
+                yield base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
+        inner = raw.get("resource")
+        if isinstance(inner, dict) and isinstance(inner.get("text"), str):
+            yield inner["text"].encode()
+        for key in ("content", "source", "resource", *(["text"] if raw.get("type") == "text" else [])):
+            yield from _files(raw.get(key), since)
+
+
+def download(server: str, message_id: str, filename: str) -> bytes:
+    since = time.time() - 1
+    raw = fetch(DOWNLOAD, {"messageId": message_id, "filename": filename}, server)[server]
+    try:
+        [data] = _files(raw, since)
+    except (ValueError, OSError, RecursionError):
+        blocks = raw if isinstance(raw, list) else [raw]  # log the form only, not the contents
+        store.audit("attachment_form_unknown", form=[
+            sorted(b) if isinstance(b, dict) else type(b).__name__ for b in blocks[:10]])
+        raise UserError("Gmail did not give this attachment in a form that I can read. Open it in the email.")
+    return data

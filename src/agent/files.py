@@ -2,9 +2,9 @@
 import os
 from pathlib import Path
 
+from agent import attachments
 from agent.store import UserError
 
-MAX_READ = 50_000
 MAX_HITS = 50
 
 
@@ -36,9 +36,14 @@ def read_text(path: str) -> str:
         raise UserError("This is not a text file.")
 
 
-def read(path: str) -> str:
-    text = read_text(path)
-    return text if len(text) <= MAX_READ else text[:MAX_READ] + "\n[The rest is cut.]"
+def read(path: str) -> str | attachments.Document:
+    full = resolve(path)
+    if full.suffix.lower() not in attachments.TYPES:
+        return attachments.cut(read_text(path))
+    if not full.is_file():
+        raise UserError("There is no such file.")
+    with open(full, "rb") as f:
+        return attachments.convert(f.read(attachments.MAX_FILE + 1), full.name)
 
 
 def _visible():

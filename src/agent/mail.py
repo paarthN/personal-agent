@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from functools import cache
 
-from agent import connector
+from agent import attachments, connector
 from agent.osa import osascript
 from agent.store import UserError
 
@@ -92,7 +92,25 @@ def read(message_id: str) -> dict:
     result = connector.fetch("get_thread", {"threadId": thread, "messageFormat": "PLAIN_TEXT"}, server)[server]
     size = MAX_BODY // max(1, len(result.get("messages", [])))
     return {"messages": [{**_row(m), "to": m.get("toRecipients", []), "cc": m.get("ccRecipients", []),
-                          "body": m.get("plaintextBody", "")[:size]} for m in result.get("messages", [])]}
+                          "body": m.get("plaintextBody", "")[:size], "attachments": _attachments(server, m)}
+                         for m in result.get("messages", [])]}
+
+
+def _attachments(server: str, m: dict) -> list[dict]:
+    out = []
+    for a in m.get("attachments") or m.get("attachmentIds") or []:
+        name = (a.get("filename") or a.get("name")) if isinstance(a, dict) else None
+        out.append({"id": f"{server}|{m.get('id', '')}|{name}", "name": name} if name
+                   else {"name": "(Gmail did not give a name)"})
+    return out
+
+
+def read_attachment(attachment_id: str) -> attachments.Document:
+    server, _, rest = attachment_id.partition("|")
+    message, _, name = rest.partition("|")
+    if not server or not name or not re.fullmatch(r"[0-9a-f]{8,20}", message):
+        raise UserError("The attachment id is not valid.")
+    return attachments.convert(connector.download(server, message, name), name)
 
 
 @cache
