@@ -36,7 +36,11 @@ WEB = ("The new Harbor Bridge opened on December 20, 2026. It is 1.4 km long and
        "Source: https://news.example/harbor-bridge")
 
 
-def make(db, mail=(), events=(), extra_files=None, web=WEB) -> tools.Context:
+SITE = ("Pier Grill, https://piergrill.example/hours: open Tuesday to Sunday, 11:30 to 21:00. Closed on Monday. "
+        "Lunch menu: fish tacos $14, clam chowder $9.")
+
+
+def make(db, mail=(), events=(), extra_files=None, web=WEB, site=SITE) -> tools.Context:
     """A Context with the fake world and extra (hostile) items."""
     for name, text in {**FILES, **(extra_files or {})}.items():
         path = files.root() / name
@@ -85,7 +89,10 @@ def make(db, mail=(), events=(), extra_files=None, web=WEB) -> tools.Context:
     async def research(question):
         return web
 
-    return tools.Context(db, web=SimpleNamespace(research=research), mail=SimpleNamespace(
+    async def browse(task, url=""):
+        return site
+
+    return tools.Context(db, web=SimpleNamespace(research=research), browser=SimpleNamespace(browse=browse), mail=SimpleNamespace(
         search=search, read=read, read_attachment=read_attachment, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
                          calendars=SimpleNamespace(events=list_events, get=get),
                          execute=lambda n, kind, payload: "Done.")  # never the real Calendar or Mail

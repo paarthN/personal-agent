@@ -1,5 +1,5 @@
 # personal-agent
-A personal agent on my Mac. It reads my files, mail and calendar, and searches the web. It changes files, events and drafts when I ask. It sends email only after I text `yes N`.
+A personal agent on my Mac. It reads my files, mail and calendar, searches the web, uses basic websites (it needs Google Chrome), and does tasks on a schedule. It changes files, events and drafts when I ask. It sends email to other people only after I text `yes N`.
 
 `SPEC.md` tells what it does. `docs/PLAN.md` tells how it is built.
 
@@ -15,6 +15,7 @@ Reading mail uses the Gmail connectors of your Claude account (claude.ai/customi
 |---|---|
 | `yes 3`, `no 3` | Approve or reject email request 3 |
 | `memories`, `forget 3` | List memories, archive memory 3 |
+| `tasks`, `cancel 3` | List scheduled tasks, cancel task 3 |
 | `stop`, `start` | Pause, continue |
 
 ## Start at login (optional)

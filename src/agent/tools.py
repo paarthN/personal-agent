@@ -17,7 +17,7 @@ SERVER = "agent"
 
 @dataclass
 class Context:
-    """State of one answer. Evals replace `mail`, `calendars`, `web` and `execute` with fakes."""
+    """State of one answer. Evals replace `mail`, `calendars`, `web`, `browser` and `execute` with fakes."""
     db: sqlite3.Connection
     sources: set[str] = field(default_factory=set)  # untrusted sources read in this session
     notes: list[str] = field(default_factory=list)  # code adds these to the reply
@@ -25,6 +25,7 @@ class Context:
     mail: Any = mail
     calendars: Any = calendars
     web: Any = None  # None: the real one. web.py needs claude.py, which needs this file
+    browser: Any = None  # the same
     execute: Callable[[int, str, dict], str] = executor.run
     now: datetime = field(default_factory=lambda: datetime.now().astimezone())
     scheduled: bool = False  # claude.answer sets it: this text is a scheduled task
@@ -111,6 +112,15 @@ def build(ctx: Context) -> list:
     async def _(question):
         from agent import web
         return await (ctx.web or web).research(question)
+
+    @add("use_website", "Do one read-and-click task on public websites, for example: find the opening hours on a site, "
+         "or search a shop and list the prices. It can take some minutes. It sees only the task and the address. "
+         "It cannot log in, buy or submit forms.",
+         _schema({"task": _str("Full task with all necessary context")},
+                 {"url": _str("Start address, if you know it")}), "web")
+    async def _(task, url=""):
+        from agent import browser
+        return await (ctx.browser or browser).browse(task, url)
 
     @add("save_memory", "Save one lasting fact about the user for later sessions.",
          _schema({"text": _str("One short fact")}))
