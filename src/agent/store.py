@@ -1,0 +1,79 @@
+"""SQLite queue between the chat channels and the core."""
+import os
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS inbox(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel TEXT NOT NULL,
+  guid TEXT NOT NULL UNIQUE,
+  text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'new',            -- new, done
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS outbox(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel TEXT NOT NULL,
+  reply_to INTEGER UNIQUE REFERENCES inbox(id), -- NULL: the agent starts the message
+  text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'new',            -- new, sending, sent
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def home() -> Path:
+    path = Path(os.environ.get("AGENT_HOME", Path.home() / ".agent"))
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+
+def open_db(path: Path | None = None) -> sqlite3.Connection:
+    db = sqlite3.connect(path or home() / "queue.db", isolation_level=None, timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript(SCHEMA)
+    return db
+
+
+def add_text(db, channel: str, guid: str, text: str) -> bool:
+    """Queue my text. Return False if this guid is already in the queue."""
+    return db.execute("INSERT OR IGNORE INTO inbox(channel, guid, text) VALUES (?, ?, ?)",
+                      (channel, guid, text)).rowcount == 1
+
+
+def next_text(db) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM inbox WHERE state = 'new' ORDER BY id LIMIT 1").fetchone()
+
+
+def finish(db, text: sqlite3.Row, reply: str) -> None:
+    """Store the reply and close the text together. A crash keeps both or neither."""
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        db.execute("INSERT OR IGNORE INTO outbox(channel, reply_to, text) VALUES (?, ?, ?)",
+                   (text["channel"], text["id"], reply))
+        db.execute("UPDATE inbox SET state = 'done' WHERE id = ?", (text["id"],))
+
+
+def claim_reply(db, channel: str) -> sqlite3.Row | None:
+    """Mark a reply 'sending' before the send. A crash can lose it, but never send it twice."""
+    rows = db.execute(
+        "UPDATE outbox SET state = 'sending' WHERE id = (SELECT id FROM outbox"
+        " WHERE channel = ? AND state = 'new' ORDER BY id LIMIT 1) RETURNING id, text",
+        (channel,)).fetchall()
+    return rows[0] if rows else None
+
+
+def mark_sent(db, reply_id: int) -> None:
+    db.execute("UPDATE outbox SET state = 'sent' WHERE id = ?", (reply_id,))
+
+
+def get_setting(db, key: str, default: str = "") -> str:
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(db, key: str, value: str) -> None:
+    db.execute("INSERT INTO settings VALUES (?, ?)"
+               " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))

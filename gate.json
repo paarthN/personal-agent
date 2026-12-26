@@ -1,7 +1,22 @@
 {
-  "done": 0,
+  "done": 1,
   "required": {
-    "0": ["test_green_passes", "test_red_blocks_stop", "test_second_stop_warns_user",
-          "test_red_task_stays_open", "test_required_test_must_run", "test_gate_error_blocks"]
+    "0": [
+      "test_green_passes",
+      "test_red_blocks_stop",
+      "test_second_stop_warns_user",
+      "test_red_task_stays_open",
+      "test_required_test_must_run",
+      "test_gate_error_blocks"
+    ],
+    "1": [
+      "test_replies_in_order",
+      "test_same_guid_gives_one_reply",
+      "test_crash_before_finish_keeps_the_text",
+      "test_crash_during_send_never_sends_twice",
+      "test_error_does_not_block_queue",
+      "test_stop_and_start",
+      "test_two_processes_end_to_end"
+    ]
   }
 }
