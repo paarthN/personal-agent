@@ -5,12 +5,38 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from test_claude import fake_claude
 
-from agent import approvals, brief, core, store, tools
+from agent import approvals, brief, core, mail, store, tools
+from agent.osa import OsaTimeout
 from agent.store import UserError
 
 LAUNCHD = Path(__file__).parents[1] / "launchd"
+
+SHORT = "☀️ Your daily brief is in your email."
+
+
+def mailbox(monkeypatch, error=None):
+    sent = []
+
+    def osascript(*a):
+        sent.append(a)
+        if error:
+            raise error
+    monkeypatch.setattr(mail, "_senders", lambda: ("me@ucsd.edu", "me@gmail.com"))
+    monkeypatch.setattr(mail, "osascript", osascript)
+    return sent
+
+
+def make(monkeypatch, text="full brief"):
+    async def compose(*a):
+        return text
+    monkeypatch.setattr(brief, "compose", compose)
+
+
+def outbox(db):
+    return [r["text"] for r in db.execute("SELECT text FROM outbox")]
 
 
 def at(day, hour):
@@ -33,6 +59,7 @@ def test_core_sends_one_brief_after_sleep_and_restart(db, monkeypatch):
     async def compose(*a):
         return "brief"
     monkeypatch.setattr(brief, "compose", compose)
+    sent = mailbox(monkeypatch)
 
     class Clock(datetime):
         @classmethod
@@ -48,7 +75,9 @@ def test_core_sends_one_brief_after_sleep_and_restart(db, monkeypatch):
             pass
     asyncio.run(run_for_a_moment())
     asyncio.run(run_for_a_moment())  # restart on the same day
-    assert [tuple(r) for r in db.execute("SELECT channel, text FROM outbox")] == [("imessage", "brief")]
+    assert [tuple(r) for r in db.execute("SELECT channel, text FROM outbox")] == [("imessage", SHORT)]
+    assert len(sent) == 1 and sent[0][1:3] == ("send", "me@gmail.com") and sent[0][4] == "brief"
+    assert sent[0][5:] == ("1", "0", "0", "me@gmail.com")
 
 
 def test_brief_has_no_tools_and_only_real_lines(db):
@@ -82,3 +111,36 @@ def test_launchd_files_are_valid():
     data = plistlib.loads((LAUNCHD / "agent.plist").read_bytes())
     assert data["ProgramArguments"] == ["__ROOT__/.venv/bin/agent-__PART__"]
     assert subprocess.Popen(["sh", "-n", str(LAUNCHD / "install.sh")]).wait() == 0
+
+
+@pytest.mark.parametrize("error", [UserError("no"), OsaTimeout("slow"), ValueError("x")])
+def test_full_brief_is_texted_if_the_email_is_not_sure(db, monkeypatch, error):
+    make(monkeypatch)
+    sent = mailbox(monkeypatch, error)
+    asyncio.run(brief.send(db, at(25, 8)))
+    brief.recover(db)
+    assert len(sent) == 1 and outbox(db) == ["full brief"]
+    assert store.get_setting(db, "last_brief") == "2026-12-25"
+
+
+def test_crash_during_the_brief_email_never_sends_two(db, monkeypatch):
+    make(monkeypatch)
+    sent = mailbox(monkeypatch)
+    with monkeypatch.context() as m:
+        def crash(*a):
+            raise KeyboardInterrupt
+        m.setattr(store, "push", crash)  # the email is sent, but the result is not stored
+        with pytest.raises(KeyboardInterrupt):
+            asyncio.run(brief.send(db, at(25, 8)))
+    again = store.open_db()
+    assert not brief.due(at(25, 9), store.get_setting(again, "last_brief"))
+    brief.recover(again)
+    brief.recover(again)
+    assert len(sent) == 1 and outbox(again) == ["full brief"]
+
+
+def test_hidden_characters_do_not_stop_the_brief_email(db, monkeypatch):
+    make(monkeypatch, "- Shop: Sa\u200ble")
+    sent = mailbox(monkeypatch)
+    asyncio.run(brief.send(db, at(25, 8)))
+    assert sent[0][4] == "- Shop: Sale" and outbox(db) == [SHORT]

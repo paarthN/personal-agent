@@ -1,4 +1,4 @@
-"""Mail. Reads use the Gmail connectors. Drafts and sends use Mail.app, after approval only."""
+"""Mail. Reads use the Gmail connectors. Drafts and sends use Mail.app, through the executor only."""
 import re
 from datetime import datetime
 from functools import cache
@@ -110,7 +110,7 @@ def sender(hint: str = "") -> str:
 
 
 def write(action: str, message: dict) -> None:
-    """Send or save the exact approved message. Only the executor calls this."""
+    """Send or save the exact message. Only the executor calls this."""
     to, cc, bcc = message["to"], message["cc"], message["bcc"]
     osascript(WRITE, action, message["from"], message["subject"], message["body"],
               str(len(to)), str(len(cc)), str(len(bcc)), *to, *cc, *bcc)

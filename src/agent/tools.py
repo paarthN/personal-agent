@@ -4,11 +4,12 @@ import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from claude_agent_sdk import tool
 
-from agent import approvals, calendars, executor, files, mail, memory, store
+from agent import approvals, calendars, executor, files, mail, memory, schedule, store
 
 SERVER = "agent"
 
@@ -24,6 +25,8 @@ class Context:
     calendars: Any = calendars
     web: Any = None  # None: the real one. web.py needs claude.py, which needs this file
     execute: Callable[[int, str, dict], str] = executor.run
+    now: datetime = field(default_factory=lambda: datetime.now().astimezone())
+    scheduled: bool = False  # claude.answer sets it: this text is a scheduled task
 
     def source(self) -> str:
         return ", ".join(["my texts", *sorted(self.sources)])
@@ -105,7 +108,8 @@ def build(ctx: Context) -> list:
 
     def change(kind, payload):
         result, block = approvals.run_now(ctx.db, kind, payload, ctx.execute)
-        ctx.notes.append(block)
+        # A scheduled email is in my inbox. The chat gets only the short line.
+        ctx.notes.append(result if ctx.scheduled and kind == "send_mail" else block)
         return f"{result} The app shows this result to the user."
 
     def propose(kind, payload):
@@ -141,21 +145,55 @@ def build(ctx: Context) -> list:
         old = await asyncio.to_thread(ctx.calendars.get, event_id)
         return change("edit_event", approvals.event_edit(event_id, old, changes))
 
-    addresses = {"type": "array", "items": {"type": "string"}, "description": "Email addresses only"}
+    addresses = {"type": "array", "items": {"type": "string"},
+                 "description": "Email addresses only. \"me\" is the user's own address"}
     message = _schema({"to": addresses, "subject": _str("Subject"), "body": _str("Full plain text")},
                       {"cc": addresses, "bcc": addresses,
                        "from_address": _str("The user's account: gmail.com or ucsd.edu. Empty: Gmail")})
 
     async def email(fields):
         sender = await asyncio.to_thread(ctx.mail.sender, fields.pop("from_address", ""))
+        for k in {"to", "cc", "bcc"} & fields.keys():
+            fields[k] = [sender if a == "me" else a for a in fields[k]]
         return approvals.message(**fields, from_address=sender)
 
     @add("save_draft", "Save an email draft. It is not sent.", message)
     async def _(**fields):
         return change("save_draft", await email(fields))
 
-    @add("propose_send", "Ask the user to approve and send an email.", message)
+    @add("propose_send", "Send an email. If all recipients are the user's own addresses, it is sent immediately. "
+         "If not, the user must approve it first.", message)
     async def _(**fields):
-        return propose("send_mail", await email(fields))
+        p = await email(fields)
+        return change("send_mail", p) if approvals.to_self(p) else propose("send_mail", p)
+
+    @add("create_schedule", "Do a task later: one time, or again and again. At that time you get the task as a text. "
+         "Only these repeats are possible.",
+         _schema({"task": _str("What to do at that time, complete and in one line, without the time. "
+                               "Include 'by email' if the user wants an email"),
+                  "repeat": {"type": "string", "enum": ["once", "daily", "weekly", "monthly"]},
+                  "time": _str("Local time, HH:MM")},
+                 {"date": _str("Only for once: YYYY-MM-DD"),
+                  "weekdays": {"type": "array", "items": {"type": "string", "enum": list(schedule.DAYS)},
+                               "description": "Only for weekly"},
+                  "day_of_month": {"type": "integer", "minimum": 1, "maximum": 31,
+                                   "description": "Only for monthly. In a shorter month it runs on the last day"}}))
+    async def _(task, **rule):
+        if ctx.scheduled:
+            raise store.UserError("A scheduled task cannot create a schedule.")
+        block = schedule.create(ctx.db, task, schedule.make_rule(**rule), ctx.now, ctx.source())
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
+
+    @add("list_schedules", "List the active scheduled tasks with their numbers.", _schema({}))
+    async def _():
+        return schedule.show(ctx.db)
+
+    @add("cancel_schedule", "Cancel one scheduled task. Get the number from list_schedules.",
+         _schema({"number": {"type": "integer"}}))
+    async def _(number):
+        block = schedule.cancel(ctx.db, number)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
 
     return tools

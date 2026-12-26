@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS requests(
   payload TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'pending',        -- pending, executing, done, failed, unknown, expired, rejected
   created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS schedules(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task TEXT NOT NULL,
+  rule TEXT NOT NULL,                           -- JSON from schedule.make_rule
+  next_run TEXT NOT NULL,                       -- local time without a zone
+  state TEXT NOT NULL DEFAULT 'active',         -- active, done, cancelled
+  created_on TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 

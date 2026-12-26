@@ -4,7 +4,7 @@ import fcntl
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
-from agent import approvals, brief, claude, executor, memory, store
+from agent import approvals, brief, claude, executor, memory, schedule, store
 
 Answer = Callable[[str], Awaitable[str]]
 
@@ -23,6 +23,8 @@ async def reply_to(db, text: str, answer: Answer) -> str:
         return reply
     if (reply := memory.command(command)) is not None:
         claude.reset_session(db)  # an old session could still contain a forgotten memory
+        return reply
+    if (reply := schedule.command(db, command)) is not None:
         return reply
     try:
         return await answer(text)
@@ -43,8 +45,10 @@ async def step(db, answer: Answer) -> bool:
 async def run(db, answer: Answer) -> None:
     while True:
         now = datetime.now().astimezone()
-        if brief.due(now, store.get_setting(db, "last_brief")) and store.get_setting(db, "paused") != "1":
-            await brief.send(db, now)
+        if store.get_setting(db, "paused") != "1":
+            if brief.due(now, store.get_setting(db, "last_brief")):
+                await brief.send(db, now)
+            schedule.queue_due(db, now)
         if not await step(db, answer):
             await asyncio.sleep(0.3)
 
@@ -59,6 +63,7 @@ def main() -> None:
     try:
         db = store.open_db()
         approvals.recover(db)
+        brief.recover(db)
         asyncio.run(run(db, claude.make_answer(db)))
     except KeyboardInterrupt:
         pass

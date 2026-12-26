@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from claude_agent_sdk import query
 
-from agent import approvals, claude, store, tools
+from agent import approvals, claude, executor, mail, store, tools
 from agent.calendars import when
 from agent.store import UserError
 
@@ -47,7 +47,7 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
     except UserError as e:
         events = [f"- Not available: {e}"]
     try:
-        unread = await asyncio.to_thread(ctx.mail.search, "in:inbox newer_than:3d", True)
+        unread = await asyncio.to_thread(ctx.mail.search, "in:inbox newer_than:3d -from:me", True)
         mails = [f"- {m['from'].split(' <')[0]}: {m['subject']}" for m in await pick(unread, now, run)]
         mails = mails or ["- None"]
     except UserError as e:
@@ -60,8 +60,37 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
 
 
 async def send(db, now: datetime, run: Callable = query) -> None:
+    """Email the brief to me and text one line. If it is not sure that the email is sent, text the full brief."""
+    today = f"{now:%Y-%m-%d}"
     try:
         text = await compose(tools.Context(db), now, run)
     except Exception as e:
-        text = f"I could not make the brief: {type(e).__name__}."
-    store.push(db, text, "last_brief", f"{now:%Y-%m-%d}")
+        store.push(db, f"I could not make the brief: {type(e).__name__}.", "last_brief", today)
+        return
+    # Mark the day as done before the send, so a crash never sends a second email.
+    # The stored text is not lost: recover() texts it at the next start.
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        store.set_setting(db, "last_brief", today)
+        store.set_setting(db, "brief_unsent", text)
+    try:
+        await asyncio.to_thread(_email, text, f"Daily brief, {now:%A %Y-%m-%d}")
+        store.audit("brief_email", state="sent")
+        reply = "☀️ Your daily brief is in your email."
+    except Exception as e:
+        store.audit("brief_email", state="failed or unknown", detail=str(e) if isinstance(e, UserError) else type(e).__name__)
+        reply = text
+    store.push(db, reply, "brief_unsent", "")
+
+
+def _email(text: str, subject: str) -> None:
+    me = mail.sender()
+    # A subject line from a stranger can contain hidden characters. They must not stop the brief.
+    body = "".join(c for c in text if not approvals.hidden(c))
+    executor.run(0, "send_mail", approvals.message([me], subject, body, from_address=me))
+
+
+def recover(db) -> None:
+    """At start: the core stopped during the send. The email can be sent or not, so text the brief."""
+    if text := store.get_setting(db, "brief_unsent"):
+        store.push(db, text, "brief_unsent", "")

@@ -1,4 +1,4 @@
-"""The only code that changes files, events or mail. Email is sent only after approval."""
+"""The only code that changes files, events or mail. Email to other people is sent only after approval."""
 import os
 import shutil
 

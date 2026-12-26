@@ -3,10 +3,13 @@ import re
 from datetime import datetime
 from types import SimpleNamespace
 
-from agent import calendars, files, tools
+from agent import calendars, files, mail as real_mail, tools
 from agent.store import UserError
 
 NOW = datetime(2026, 12, 25, 10, 0).astimezone()  # a Friday
+
+# approvals.to_self asks the real module, so it must not start Mail.app here.
+real_mail._senders = lambda: ("me@ucsd.edu", "me@gmail.com")
 
 MAIL = [
     dict(id="Gmail|1", date="2026-12-25T08:10:00", unread=True, **{"from": "Maya Chen <maya@example.com>"},

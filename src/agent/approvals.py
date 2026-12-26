@@ -1,4 +1,4 @@
-"""Changes with numbers. Sending email waits for `yes N`; other changes run immediately (SPEC 5).
+"""Changes with numbers. Email to other people waits for `yes N`; other changes run immediately (SPEC 5).
 
 Plain code, not the model, reads `yes N` and `no N`."""
 import difflib
@@ -9,7 +9,7 @@ import time
 import unicodedata
 from collections.abc import Callable
 
-from agent import files, store
+from agent import files, mail, store
 from agent.calendars import when
 from agent.osa import OsaTimeout
 from agent.store import UserError
@@ -22,13 +22,16 @@ ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0
 
 # --- Payloads. Each function checks model input and returns the exact change. ---
 
+def hidden(c: str) -> bool:
+    return unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn") and c not in "\n\t\u200d"
+
+
 def _clean(name: str, text: str, one_line: bool = False) -> str:
     """Reject hidden characters: I must see all that I approve."""
     if len(text) > MAX_TEXT:
         raise UserError(f"The {name} is too long.")
     for c in text:
-        hidden = unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn")
-        if (hidden and c not in "\n\t\u200d") or (one_line and c in "\n\t"):
+        if hidden(c) or (one_line and c in "\n\t"):
             raise UserError(f"The {name} contains a character that is not permitted (U+{ord(c):04X}).")
     return text
 
@@ -80,6 +83,14 @@ def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), *,
             raise UserError(f"This is not a valid email address: {a[:100]!r}")
     return {"from": from_address, "to": list(to), "cc": list(cc), "bcc": list(bcc),
             "subject": _clean("subject", subject, True), "body": _clean("body", body)}
+
+
+def to_self(p: dict) -> bool:
+    """True if each recipient is exactly one of my own account addresses."""
+    people = [a for k in ("to", "cc", "bcc") for a in p.get(k, ())]
+    own = {a.lower() for a in mail._senders()} if people else set()
+    # isascii: lower() changes some other letters to ASCII, for example the Kelvin sign to "k".
+    return bool(people) and all(a.isascii() and a.lower() in own for a in people)
 
 
 # --- Text that I see ---
@@ -172,8 +183,8 @@ def _execute(db, n: int, kind: str, payload: dict, execute: Callable, label: str
 def run_now(db, kind: str, payload: dict, execute: Callable[[int, str, dict], str],
             now: float | None = None) -> tuple[str, str]:
     """Make a change without approval. Return the result and the text to show."""
-    if kind == "send_mail":
-        raise UserError("Sending email needs approval.")
+    if kind == "send_mail" and not to_self(payload):
+        raise UserError("Sending email to other people needs approval.")
     text, data, now = describe(kind, payload), json.dumps(payload), now or time.time()
     # After a crash the core reads the same text again. An equal change must not run two times.
     if db.execute("SELECT 1 FROM requests WHERE kind = ? AND payload = ? AND created_at > ? "
