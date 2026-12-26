@@ -1,5 +1,5 @@
 # personal-agent
-A personal agent on my Mac. It reads my files, mail and calendar. It changes files, events and drafts when I ask. It sends email only after I text `yes N`.
+A personal agent on my Mac. It reads my files, mail and calendar, and searches the web. It changes files, events and drafts when I ask. It sends email only after I text `yes N`.
 
 `SPEC.md` tells what it does. `docs/PLAN.md` tells how it is built.
 

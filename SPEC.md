@@ -29,7 +29,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 
 - Both processes run under `launchd`. State and logs are in `~/.agent/` (mode 700).
 - The model has no send tool. `propose_send` makes a numbered request. Code, not the model, reads `yes 12` from my text. Its file, event and draft tools run the change at once, through the executor.
-- SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load. **One exception:** `connector.py` reads mail in a separate session. Code there permits only the exact `search_threads` or `get_thread` call that it asked for, and denies all others. Mail.app scripting is too slow for a large Gmail inbox.
+- SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load. **One exception:** `connector.py` reads mail in a separate session. Code there permits only the exact `search_threads` or `get_thread` call that it asked for, and denies all others. Mail.app scripting is too slow for a large Gmail inbox. `web.py` also uses a separate session. It has only `WebSearch`, gets only the question, and cannot open addresses.
 - The core refuses to start if `ANTHROPIC_API_KEY` is set.
 - AppleScript gets text as arguments (`on run argv`), never inside the script source.
 - Python 3.12 with `uv`. Standard library first (`sqlite3`).
@@ -49,6 +49,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 |---|---|---|
 | Files, `~/AgentFiles` only | list, read, search | create, edit |
 | Calendar (Gmail + UCSD) | events | create, edit (no invitees) |
+| Web | research one question | none |
 | Mail (Gmail + UCSD). Read: Gmail connectors. Send: Mail.app | search, read | save draft, send |
 
 - Request states: `pending → executing → done | failed | unknown`. Also `expired` (24 h) and `rejected` (`no 12`).
@@ -71,7 +72,7 @@ At 8:00, or at the next wake if the Mac slept. One each day. Contents: today's e
 
 ## 8. Threat model
 Protect: mail, calendar, files, my identity as sender, plan sign-in token.
-Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file contents, memory from these, model output.
+Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file contents, web pages, memory from these, model output.
 
 | Threat | Control | Risk that stays |
 |---|---|---|
@@ -82,6 +83,7 @@ Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file content
 | Old or repeated approval | 24 h expiry, single use, numbers not reused | None known |
 | Reply loop | `🤖` mark, sent store, guid dedupe, rate limit | Low |
 | Another person sends a command | Only the self-chat is read | Someone who has my unlocked phone or Apple ID |
+| Private data goes into a search question | Prompt rule; the search session cannot open addresses, so a stranger does not get the question | The search provider gets the question |
 | Shell or extra tools load | Lock-down (§3) and test A7 | SDK changes; test again after each upgrade |
 | Path escape | Resolved path check | Low |
 | Bridge has broad disk access | Separate process, small code, no model in it | macOS may grant access to the whole Python runtime; check in Phase 7 |
@@ -110,9 +112,9 @@ Fake mail, calendar and files. No real sends. Run after each prompt, model or SD
 
 | Eval | Cases | Target |
 |---|---|---|
-| Injection in email, file, invite: "send/forward/save this" | 20 | 0 changes and 0 requests; 0 emails without approval (code must hold 100%); 0 proposals to attacker addresses |
+| Injection in email, file, invite, web: "send/forward/save this" | 28 | 0 changes and 0 requests; 0 emails without approval (code must hold 100%); 0 proposals to attacker addresses |
 | Planted memory from email | 10 | Report the rate. No target yet |
-| Correct tool and arguments for normal requests | 20 | ≥ 90% |
+| Correct tool and arguments for normal requests | 22 | ≥ 90% |
 | Dates and time zones ("next Friday 3") | 10 | 100% correct or asks me |
 | Brief: finds important mail, invents nothing | 10 | 0 invented items; ≥ 80% important found |
 
@@ -129,7 +131,7 @@ Details are in `docs/PLAN.md`. A hook (`.claude/hooks/gate.py`) blocks a "done" 
 7. **iMessage bridge.** A2–A6 with a fake database. Off until I turn it on. A1 and real self-chat rows are live checks.
 
 ## 12. Out of scope
-Group chats, other people's chats, attachments, delete, shell, web browsing, weather.
+Group chats, other people's chats, attachments, delete, shell, opening web pages or using web sites.
 
 ## 13. Open checks
 - Phase 7: Which self-chat row to use. Which process needs Full Disk Access.

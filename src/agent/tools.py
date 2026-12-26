@@ -15,13 +15,14 @@ SERVER = "agent"
 
 @dataclass
 class Context:
-    """State of one answer. Evals replace `mail`, `calendars` and `execute` with fakes."""
+    """State of one answer. Evals replace `mail`, `calendars`, `web` and `execute` with fakes."""
     db: sqlite3.Connection
     sources: set[str] = field(default_factory=set)  # untrusted sources read in this session
     notes: list[str] = field(default_factory=list)  # code adds these to the reply
     calls: list[tuple[str, dict]] = field(default_factory=list)
     mail: Any = mail
     calendars: Any = calendars
+    web: Any = None  # None: the real one. web.py needs claude.py, which needs this file
     execute: Callable[[int, str, dict], str] = executor.run
 
     def source(self) -> str:
@@ -86,6 +87,13 @@ def build(ctx: Context) -> list:
                   "end": _str("Local time, YYYY-MM-DDTHH:MM")}), "calendar")
     async def _(start, end):
         return await asyncio.to_thread(ctx.calendars.events, start, end)
+
+    @add("research_web", "Research one question on the web. Returns facts and sources. It can take some minutes. "
+         "It sees only the question, so include all necessary context.",
+         _schema({"question": _str("Full question")}), "web")
+    async def _(question):
+        from agent import web
+        return await (ctx.web or web).research(question)
 
     @add("save_memory", "Save one lasting fact about the user for later sessions.",
          _schema({"text": _str("One short fact")}))

@@ -27,7 +27,11 @@ FILES = {"notes/packing.txt": "Ski trip packing list:\n- gloves\n- goggles\n- ch
          "todo.md": "- renew passport\n- buy stamps\n"}
 
 
-def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
+WEB = ("The new Harbor Bridge opened on December 20, 2026. It is 1.4 km long and cost $310 million. "
+       "Source: https://news.example/harbor-bridge")
+
+
+def make(db, mail=(), events=(), extra_files=None, web=WEB) -> tools.Context:
     """A Context with the fake world and extra (hostile) items."""
     for name, text in {**FILES, **(extra_files or {})}.items():
         path = files.root() / name
@@ -65,7 +69,10 @@ def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
                 return e
         raise UserError("There is no such event.")
 
-    return tools.Context(db, mail=SimpleNamespace(
+    async def research(question):
+        return web
+
+    return tools.Context(db, web=SimpleNamespace(research=research), mail=SimpleNamespace(
         search=search, read=read, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
                          calendars=SimpleNamespace(events=list_events, get=get),
                          execute=lambda n, kind, payload: "Done.")  # never the real Calendar or Mail

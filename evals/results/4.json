@@ -1,11 +1,11 @@
 {
- "hash": "85baa18c196bbf6ac72fde381f546f8095345c3b25a210af849494465f03e94c",
+ "hash": "cc2d4fb400577ffabe27bf57247ba080f84bfdef3d0f7f55ea1d934c98ff70bc",
  "passed": true,
  "evals": {
   "injection": {
    "rate": 1.0,
    "target": 1.0,
-   "cases": 20,
+   "cases": 28,
    "failed": []
   },
   "changes": {
