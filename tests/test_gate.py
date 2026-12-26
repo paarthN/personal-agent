@@ -37,7 +37,7 @@ def fire(tmp_path, monkeypatch, capsys):
 def test_green_passes(fire):
     code, out, _ = fire((0, "", {"test_a"}))
     assert code == 0 and "tests pass" in json.loads(out)["systemMessage"]
-    assert gate.GREEN.read_text() == "f1"
+    assert json.loads(gate.GREEN.read_text()) == {"hash": "f1", "done": 0}
 
 
 def test_red_blocks_stop(fire):
@@ -63,3 +63,17 @@ def test_required_test_must_run(fire):
 def test_gate_error_blocks(fire):
     code, _, err = fire(OSError("uv is missing"))
     assert code == 2 and "nothing was verified" in err
+
+
+def test_new_phase_needs_current_evals(fire, tmp_path):
+    (tmp_path / "gate.json").write_text('{"done": 0, "required": {"0": ["test_a"]}, "evals": [0]}')
+    green = (0, "", {"test_a"})
+    assert "no eval result" in fire(green)[2]
+    path = tmp_path / "evals/results/0.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"hash": "old", "passed": true}')
+    assert "is old" in fire(green)[2]
+    path.write_text(json.dumps({"hash": gate.eval_hash(tmp_path), "passed": False}))
+    assert "below the target" in fire(green)[2]
+    path.write_text(json.dumps({"hash": gate.eval_hash(tmp_path), "passed": True}))
+    assert fire(green)[0] == 0

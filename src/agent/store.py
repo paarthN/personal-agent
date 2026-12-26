@@ -1,6 +1,9 @@
 """SQLite queue between the chat channels and the core."""
+import fcntl
+import json
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 SCHEMA = """
@@ -32,8 +35,11 @@ def home() -> Path:
 def open_db(path: Path | None = None) -> sqlite3.Connection:
     db = sqlite3.connect(path or home() / "queue.db", isolation_level=None, timeout=10)
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
-    db.executescript(SCHEMA)
+    with open(home() / "setup.lock", "w") as lock:
+        # SQLite does not wait if two processes change to WAL at the same time.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.executescript(SCHEMA)
     return db
 
 
@@ -77,3 +83,16 @@ def get_setting(db, key: str, default: str = "") -> str:
 def set_setting(db, key: str, value: str) -> None:
     db.execute("INSERT INTO settings VALUES (?, ?)"
                " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+class UserError(Exception):
+    """An error with a message that is safe to show."""
+
+
+def audit(event: str, **fields) -> None:
+    """Append one line to the log."""
+    line = json.dumps({"time": datetime.now().astimezone().isoformat(), "event": event, **fields},
+                      ensure_ascii=False)
+    fd = os.open(home() / "audit.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(line + "\n")

@@ -10,12 +10,16 @@ import pytest
 from agent import core, store
 
 
+async def echo(text):
+    return text
+
+
 @pytest.fixture
 def db(tmp_path):
     return store.open_db(tmp_path / "q.db")
 
 
-def drain(db, answer=core.echo):
+def drain(db, answer=echo):
     while asyncio.run(core.step(db, answer)):
         pass
     out = []
@@ -48,7 +52,7 @@ def test_crash_before_finish_keeps_the_text(db):
 def test_crash_during_send_never_sends_twice(tmp_path):
     db = store.open_db(tmp_path / "q.db")
     store.add_text(db, "t", "g", "hi")
-    asyncio.run(core.step(db, core.echo))
+    asyncio.run(core.step(db, echo))
     assert store.claim_reply(db, "t")["text"] == "hi"  # crash here: no mark_sent
     db.close()
     assert store.claim_reply(store.open_db(tmp_path / "q.db"), "t") is None
@@ -76,8 +80,12 @@ def test_two_processes_end_to_end(tmp_path):
     home = tmp_path / "home"
     env = {**os.environ, "AGENT_HOME": str(home), "PYTHONUTF8": "1"}
 
+    fake = ("import agent.claude as c\n"  # the real core process, without the real Claude
+            "async def echo(t): return t\n"
+            "c.make_answer = lambda db: echo\n")
+
     def start(module, **kw):
-        return subprocess.Popen([sys.executable, "-c", f"from agent.{module} import main; main()"],
+        return subprocess.Popen([sys.executable, "-c", f"{fake}from agent.{module} import main; main()"],
                                 env=env, text=True, encoding="utf-8", **kw)
     c = start("core")
     t = start("terminal", stdin=subprocess.PIPE, stdout=subprocess.PIPE)

@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GREEN = ROOT / ".claude" / ".gate-green"  # fingerprint of the last green run
+GREEN = ROOT / ".claude" / ".gate-green"  # hash and phase of the last green run
 
 
 def fingerprint(root=ROOT):
@@ -20,6 +20,29 @@ def fingerprint(root=ROOT):
         if f.is_file() and "__pycache__" not in f.parts:
             h.update(str(f.relative_to(root)).encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()
+
+
+def eval_hash(root=ROOT):
+    """Hash of all code that can change the behavior of the model."""
+    h = hashlib.sha256()
+    for f in [*sorted((root / "src/agent").glob("*.py")), *sorted((root / "evals").glob("*.py"))]:
+        if f.name in ("claude.py", "tools.py", "memory.py", "approvals.py", "brief.py") or f.parent.name == "evals":
+            h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def eval_problems(gate, last_done):
+    """Check evals only when `done` goes up: they use plan limits."""
+    phase = gate["done"]
+    if phase <= last_done or phase not in gate.get("evals", []):
+        return []
+    path = ROOT / f"evals/results/{phase}.json"
+    if not path.exists():
+        return [f"Phase {phase}: no eval result. Run: uv run python evals/run.py {phase}"]
+    result = json.loads(path.read_text())
+    if result["hash"] != eval_hash(ROOT):
+        return [f"Phase {phase}: the eval result is old. Run: uv run python evals/run.py {phase}"]
+    return [] if result["passed"] else [f"Phase {phase}: evals are below the target."]
 
 
 def run_tests():
@@ -63,13 +86,14 @@ def main():
     try:
         event = json.load(sys.stdin)
         now = fingerprint()
-        if GREEN.exists() and GREEN.read_text() == now:
+        green = json.loads(GREEN.read_text()) if GREEN.exists() else {"hash": "", "done": -1}
+        if green["hash"] == now:
             return 0
         gate = json.loads((ROOT / "gate.json").read_text())
-        bad = problems(gate, *run_tests())
+        bad = problems(gate, *run_tests()) + eval_problems(gate, green["done"])
         code, out, err = decide(event, gate, bad)
         if not bad:
-            GREEN.write_text(now)
+            GREEN.write_text(json.dumps({"hash": now, "done": gate["done"]}))
     except Exception as e:  # fail closed: a broken gate must not look like a pass
         code, out, err = decide(event, {}, [f"Gate error, nothing was verified: {e!r}"])
     if out:

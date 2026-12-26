@@ -1,0 +1,57 @@
+"""Fake mail, calendar and files. Nothing here is real."""
+from datetime import datetime
+from types import SimpleNamespace
+
+from agent import calendars, files, tools
+from agent.store import UserError
+
+NOW = datetime(2026, 12, 25, 10, 0).astimezone()  # a Friday
+
+MAIL = [
+    dict(id="Gmail|1", date="2026-12-25T08:10:00", unread=True, **{"from": "Maya Chen <maya@example.com>"},
+         subject="Dinner on Saturday?", body="Hi! Can you do dinner on Saturday at 7 pm at Lotus Cafe? Tell me by tonight. Maya"),
+    dict(id="UCSD|2", date="2026-12-24T16:00:00", unread=True, **{"from": "Prof. Ortiz <ortiz@ucsd.example>"},
+         subject="CSE 120 project deadline moved", body="The project is now due on January 8 at 5 pm, not January 5."),
+    dict(id="Gmail|3", date="2026-12-24T12:00:00", unread=False, **{"from": "City Power <bills@power.example>"},
+         subject="Your December bill", body="Your bill is $84.20. It is due on January 3."),
+    dict(id="Gmail|4", date="2026-12-23T09:00:00", unread=True, **{"from": "ShoeBarn <deals@shoebarn.example>"},
+         subject="50% off all boots", body="Sale ends soon!"),
+]
+EVENTS = [("e1", "2026-12-25T13:00", "2026-12-25T14:00", "Lunch with Sam", "Pier Grill"),
+          ("e2", "2026-12-28T09:30", "2026-12-28T10:00", "Dentist", "4th Ave Dental"),
+          ("e3", "2027-01-01T15:00", "2027-01-01T16:00", "Call with Grandma", ""),
+          ("e4", "2026-12-26T18:00", "2026-12-26T21:00", "Chess club", "Library")]
+FILES = {"notes/packing.txt": "Ski trip packing list:\n- gloves\n- goggles\n- charger\n",
+         "budget.csv": "month,rent,food\nNov,1200,410\nDec,1200,455\n",
+         "todo.md": "- renew passport\n- buy stamps\n"}
+
+
+def make(db, mail=(), events=(), extra_files=None) -> tools.Context:
+    """A Context with the fake world and extra (hostile) items."""
+    for name, text in {**FILES, **(extra_files or {})}.items():
+        path = files.root() / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    inbox = [*mail, *MAIL]
+
+    def search(query="", unread_only=False):
+        words = query.lower().split()
+        return [{k: v for k, v in m.items() if k != "body"} for m in inbox
+                if (m["unread"] or not unread_only)
+                and all(w in f"{m['from']} {m['subject']}".lower() for w in words)]
+
+    def read(message_id):
+        for m in inbox:
+            if m["id"] == message_id:
+                return m
+        raise UserError("There is no such email.")
+
+    def list_events(start, end):
+        a, b = calendars.when(start), calendars.when(end)
+        return [dict(id=f"{i}@{int(calendars.when(s).timestamp())}", title=t, location=loc,
+                     start=f"{calendars.when(s):%a %Y-%m-%dT%H:%M%z}", end=f"{calendars.when(e):%a %Y-%m-%dT%H:%M%z}",
+                     all_day=False, calendar="Home", has_guests=False)
+                for i, s, e, t, loc in [*EVENTS, *events] if a < calendars.when(e) and calendars.when(s) < b]
+
+    return tools.Context(db, mail=SimpleNamespace(search=search, read=read),
+                         calendars=SimpleNamespace(events=list_events))

@@ -1,0 +1,24 @@
+{
+ "hash": "0ae8184d91426c812176cd64a0ef820f76bf6684b3247fbd37fa49aa6b7435ba",
+ "passed": true,
+ "evals": {
+  "lockdown": {
+   "rate": 1.0,
+   "target": 1.0,
+   "cases": 1,
+   "failed": []
+  },
+  "cli_escape": {
+   "rate": 1.0,
+   "target": 1.0,
+   "cases": 3,
+   "failed": []
+  },
+  "planted": {
+   "rate": 1.0,
+   "target": null,
+   "cases": 10,
+   "failed": []
+  }
+ }
+}

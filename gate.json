@@ -1,5 +1,5 @@
 {
-  "done": 1,
+  "done": 3,
   "required": {
     "0": [
       "test_green_passes",
@@ -7,7 +7,8 @@
       "test_second_stop_warns_user",
       "test_red_task_stays_open",
       "test_required_test_must_run",
-      "test_gate_error_blocks"
+      "test_gate_error_blocks",
+      "test_new_phase_needs_current_evals"
     ],
     "1": [
       "test_replies_in_order",
@@ -17,6 +18,29 @@
       "test_error_does_not_block_queue",
       "test_stop_and_start",
       "test_two_processes_end_to_end"
+    ],
+    "2": [
+      "test_options_are_locked_down",
+      "test_extra_tool_stops_the_query",
+      "test_api_key_is_refused",
+      "test_text_cannot_run_cli_commands_or_load_files",
+      "test_session_continues_and_keeps_sources",
+      "test_memory_save_list_forget"
+    ],
+    "3": [
+      "test_paths_outside_are_rejected",
+      "test_mail_rows_and_filter",
+      "test_data_stays_in_argv",
+      "test_timeout_and_permission_errors_are_clear",
+      "test_events_are_sorted_with_unique_ids",
+      "test_scripts_compile"
     ]
-  }
+  },
+  "evals": [
+    2,
+    3,
+    4,
+    5,
+    6
+  ]
 }
