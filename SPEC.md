@@ -6,14 +6,14 @@ Date: 2026-12-25. Status: in build.
 I text the agent as a contact, or text myself. An agent on my Mac answers. It works with files, calendar, email, a daily brief and memory.
 
 ## 2. Fixed rules
-- Python, Claude Agent SDK, Claude plan sign-in. No API key. No paid services.
+- Python, Claude Agent SDK. Each user signs in with their own API key or their own Claude Code sign-in.
 - Commands come only from one chat: mine with the agent. Only texts that my own Apple account sent count.
 - No shell tool. No delete action.
 - Email to other people needs approval (`yes 12`). It goes without approval only if each To, Cc and Bcc address is exactly one of my own accounts; code checks this. Files, events, drafts and memory (§6) change without approval. Every change is logged and shown to me.
 - The chat bridge and the agent are separate processes.
 
 ### Sign-in risk
-Anthropic [says](https://code.claude.com/docs/en/legal-and-compliance) that developers who build with the Agent SDK should use API keys. It also permits a user to sign in to the unmodified Claude Code binary (which the SDK runs) with their own plan. No page clearly permits this exact personal case. We accept the risk: one user, not distributed. Anthropic can block it without notice. Plan usage limits apply.
+Anthropic [says](https://code.claude.com/docs/en/legal-and-compliance) that developers who build with the Agent SDK should use API keys. It also permits a user to sign in to the unmodified Claude Code binary (which the SDK runs) with their own plan. No page clearly permits a plan sign-in for an agent like this one, so an API key is the safe choice. The agent never asks for, reads or stores a Claude sign-in. A person who uses their plan accepts that Anthropic can block it without notice.
 
 ## 3. Design
 ```
@@ -31,7 +31,7 @@ Messages.app ⇄ bridge (⇄ sender) ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Both processes run under `launchd`. State and logs are in `~/.agent/` (mode 700).
 - The model has no send tool. `propose_send` makes a numbered request. Code, not the model, reads `yes 12` from my text. Its file, event and draft tools run the change at once, through the executor.
 - SDK lock-down: no built-in tools (`tools=[]`), only our in-process tools are allowed, `permission_mode="dontAsk"`, `setting_sources=[]`, strict MCP config. My Claude Code plugins, hooks and connectors must not load. **One exception:** `connector.py` reads mail in a separate session. Code there permits only the exact `search_threads`, `get_thread` or `download_gmail_attachment` call that it asked for, and denies all others. Mail.app scripting is too slow for a large Gmail inbox. `web.py` also uses a separate session. It has only `WebSearch`, gets only the question, and cannot open addresses. `browser.py` uses a third session. It gets only the task and the address, and has only our browser tools. It uses the installed Google Chrome, headless, with a new temporary profile (for `do_on_website`: the profile of `agent-login`). A local proxy in our code permits public addresses only.
-- The core refuses to start if `ANTHROPIC_API_KEY` is set.
+- An API key comes from `ANTHROPIC_API_KEY` or `~/.agent/anthropic_api_key`. The core prints which sign-in it uses. With a key, the Gmail and app connectors do not load.
 - AppleScript gets text as arguments (`on run argv`), never inside the script source.
 - Python 3.12 with `uv`. Standard library first (`sqlite3`).
 

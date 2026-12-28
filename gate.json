@@ -22,7 +22,7 @@
     "2": [
       "test_options_are_locked_down",
       "test_extra_tool_stops_the_query",
-      "test_api_key_is_refused",
+      "test_api_key_from_file_or_environment",
       "test_text_cannot_run_cli_commands_or_load_files",
       "test_session_continues_and_keeps_sources",
       "test_memory_save_list_forget",

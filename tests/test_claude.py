@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import stat
 from datetime import datetime
 
@@ -43,10 +44,14 @@ def test_extra_tool_stops_the_query(db):
     assert store.get_setting(db, "session") == ""
 
 
-def test_api_key_is_refused(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    with pytest.raises(SystemExit):
-        claude.check_env()
+def test_api_key_from_file_or_environment(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    assert claude.check_env() == "Sign-in: Claude Code."
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "from-shell")
+    assert "API key" in claude.check_env() and os.environ["ANTHROPIC_API_KEY"] == "from-shell"
+    (store.home() / "anthropic_api_key").write_text("from-file\n")
+    out = claude.check_env()
+    assert os.environ["ANTHROPIC_API_KEY"] == "from-file" and "from-file" not in out
 
 
 def test_text_cannot_run_cli_commands_or_load_files():
