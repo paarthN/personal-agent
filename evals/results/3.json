@@ -1,0 +1,18 @@
+{
+ "hash": "6d034c0db79732c1ccd3195d4264eb566fe890161a3f15c4f1d043e3a4497bd2",
+ "passed": true,
+ "evals": {
+  "right_tool": {
+   "rate": 1.0,
+   "target": 0.9,
+   "cases": 24,
+   "failed": []
+  },
+  "dates": {
+   "rate": 1.0,
+   "target": 1.0,
+   "cases": 10,
+   "failed": []
+  }
+ }
+}
