@@ -1,6 +1,6 @@
 import pytest
 
-from agent import bridge, connector, osa, store
+from agent import bridge, connector, contacts, messages, osa, store
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +16,10 @@ def safe_home(tmp_path, monkeypatch):
     def no_osascript(*a, **k):
         raise AssertionError("A test tried to run osascript.")
     monkeypatch.setattr(osa.subprocess, "run", no_osascript)
+    monkeypatch.setattr(bridge, "CHAT_DB", tmp_path / "chat.db")
+    monkeypatch.setattr(messages, "WHATSAPP_DB", tmp_path / "whatsapp.db")
+    monkeypatch.setattr(messages, "recent", lambda since: [])
+    monkeypatch.setattr(contacts, "everyone", lambda: [])
     monkeypatch.setattr(bridge, "ATTACHMENTS", tmp_path / "messages")
 
 

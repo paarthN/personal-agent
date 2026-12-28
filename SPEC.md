@@ -68,6 +68,15 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 
 - To-dos: up to 200. A reminder repeats after 30 min, 1 h, 2 h, 4 h, then each day at 9:00, until `done`, `drop` or `snooze`. No repeats from 23:00 to 8:00.
 - Checks (`watch.py`): every 15 minutes, 8:00 to 23:00. Events: an alert 15 min before, or when to leave if the place and my home are known; two events at one time. New mail: a session without tools selects what is worth a text. A promise in an email that I sent becomes a to-do. Each check starts one small Claude session, because only the connector can read Gmail.
+- Day plan (`plan.py`): a to-do can have a block of time. The model selects times, or the 8:00 brief does (to-dos due in 2 days, 9:00 to 21:00, 5 at most). Code refuses times that are not free. I get a text at the start. A block that ends without `done`, or that a new event covers, moves to the next free time today, 2 times at most. Then it leaves the plan. Repeats of reminders wait while a to-do is in the plan. Blocks are not in the calendar.
+- Background jobs (`jobs.py`): 3 at a time, 1 hour each, in their own session with the same tools and approvals. A job cannot start jobs, schedules or website tasks that act. A restart ends a job and tells me. In the chat, one web tool gets 90 s, then the model must use a job.
+- During a slow answer, code still handles commands. `stop` goes before all other texts and ends the answer. Other texts wait, because they need the same chat session.
+- Awake (`awake.py`): `caffeinate` stops the idle sleep while the core runs, on battery only from 25%. It cannot stop the sleep of a closed lid.
+- Chats with other people (`messages.py`): iMessage, SMS and WhatsApp, read from the databases of the Mac apps. Sign-in codes are hidden from the model. A text goes out only after `yes N`; code then looks for it in the database, because the apps do not report errors. The agent cannot text my own handle, because that would be a command. No sending to WhatsApp groups.
+- New texts: every 15 minutes, only chats where I wrote something. A promise becomes a to-do. An agreed plan gives a message that offers a calendar event.
+- Apps (`apps.py`): a separate session with the claude.ai connectors. A hook permits tools that the connector marks as read only. In a background job, each other call waits for `yes N` with its exact input. In the chat it is refused. Gmail is not in this session.
+- People (`people.py`): one card from contacts, memories, mail, texts, events and to-dos. An alert for an event with guests shows the last contact with each.
+- Canvas (`canvas.py`): GET requests with my token: assignments, announcements, grades.
 - Email attachments: files in `~/AgentFiles`, 20 MB together. The hash must be the same when the email is sent.
 - Guests: EventKit cannot add them. The agent makes my event and proposes an email with an `.ics` file. Answers come by email only.
 - Contacts: look up only. Travel time: Apple Maps, for a trip that starts now.
@@ -82,7 +91,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Memory is data, not instructions. It cannot approve anything.
 
 ## 7. Daily brief
-At 8:00, or at the next wake if the Mac slept. One each day. Contents: today's events, important unread mail (one line each), open approvals. It makes no changes. It goes to my Gmail address, and the chat gets one line. If the email fails or is not sure, the chat gets the full brief. A crash never sends a second email.
+At 8:00, or at the next wake if the Mac slept. One each day. Contents: today's events, the day plan, important unread mail (one line each), to-dos, texts that wait for my answer, course work, birthdays, open approvals. It changes only the day plan. It goes to my Gmail address, and the chat gets one line. If the email fails or is not sure, the chat gets the full brief. A crash never sends a second email.
 
 ## 8. Threat model
 Protect: mail, calendar, files, my identity as sender, plan sign-in token.
@@ -105,6 +114,8 @@ Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file content
 | The browser buys, logs in or sends a form | Refused fields and controls; POST blocked except same-site search; no cookies | A GET link can have an effect, for example a one-click "confirm" link |
 | Private data goes into a search question or website task | Prompt rule; the search session cannot open addresses | The search provider or the website gets those words |
 | Shell or extra tools load | Lock-down (§3) and test A7 | SDK changes; test again after each upgrade |
+| A connector marks a tool as read only, but it changes something | Only connectors that I connected | I trust that mark |
+| A text or app page gives instructions | Marked untrusted; sends and changes need `yes N`; injection eval | My chats also go to Anthropic, with text that other people wrote |
 | An email makes a false alert | The session has no tools; the alert shows the real sender and subject | I can believe a false alert |
 | A website task sends wrong data or buys something | `yes N` for each submit, with the real fields; POST blocked in all other actions | A site that acts on a plain link, or a page that lies about its button |
 | The sign-ins of the agent's browser are stolen | Mode 700, FileVault | They are not protected by the Keychain. Malware that runs as my user can read them |
@@ -156,9 +167,11 @@ Details are in `docs/PLAN.md`. A hook (`.claude/hooks/gate.py`) blocks a "done" 
 
 8. **Hand out tasks.** Web research, websites, attachments, scheduled tasks, email to myself.
 9. **Assistant.** To-dos, checks, chat and memory search, contacts, travel time, guests, email attachments, website tasks that act.
+10. **Day.** Keep awake, day plan, background jobs, commands during an answer.
+11. **People and apps.** Chats with other people, connected apps, person cards, Canvas.
 
 ## 12. Out of scope
-Group chats, other people's chats, delete, shell, typing passwords or card numbers on websites.
+Commands from other people or group chats, delete, shell, typing passwords or card numbers on websites.
 
 ## 13. Open checks
 - Phase 7: Which self-chat row to use. Which process needs Full Disk Access.

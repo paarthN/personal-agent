@@ -24,3 +24,21 @@ def find(name: str) -> list[dict]:
     if not name.strip():
         raise UserError("Give a name.")
     return json.loads(osascript(FIND, name.strip(), js=True))
+
+
+# One call for each field of all people. A call for each person would take minutes.
+EVERYONE = """
+function run() {
+  var people = Application('Contacts').people;
+  var names = people.name(), phones = people.phones.value(), emails = people.emails.value(), births = people.birthDate();
+  return JSON.stringify(names.map(function (n, i) {
+    var b = births[i];
+    return {name: String(n || ''), handles: phones[i].concat(emails[i]).map(String),
+      birthday: b ? [b.getMonth() + 1, b.getDate()] : null};
+  }));
+}
+"""
+
+
+def everyone() -> list[dict]:
+    return [p for p in json.loads(osascript(EVERYONE, js=True)) if p["name"]]

@@ -1,5 +1,5 @@
 # personal-agent
-A personal agent on my Mac. It reads my files, mail and calendar, searches the web, uses basic websites (it needs Google Chrome), and does tasks on a schedule. It keeps my to-do list and reminds me until a task is done. Every 15 minutes, from 8:00 to 23:00, it checks new mail and near events and texts me only if something needs me. It changes files, events and drafts when I ask. It sends email to other people only after I text `yes N`. The same is true for each form, booking or order on a website.
+A personal agent on my Mac. It reads my files, mail and calendar, searches the web, uses basic websites (it needs Google Chrome), and does tasks on a schedule. It keeps my to-do list, reminds me until a task is done, and puts tasks in the free time of my day. Long work runs beside the chat. Every 15 minutes, from 8:00 to 23:00, it checks new mail and near events and texts me only if something needs me. It changes files, events and drafts when I ask. It sends email to other people only after I text `yes N`. The same is true for each form, booking or order on a website.
 
 `SPEC.md` tells what it does. `docs/PLAN.md` tells how it is built.
 
@@ -19,10 +19,21 @@ Reading mail uses the Gmail connectors of your Claude account (claude.ai/customi
 | `todos` | List open to-dos |
 | `done`, `done 3`, `drop 3` | Close a to-do. No number: the one of the newest reminder |
 | `snooze 1h`, `snooze 3 2d` | Remind me later (m, h, d) |
-| `stop`, `start` | Pause, continue. `stop` also ends a website task |
+| `plan` | Events and planned to-dos of today |
+| `jobs`, `stop 3` | List background jobs, stop job 3 |
+| `stop`, `start` | Pause, continue. `stop` also ends the answer, jobs and website task that run now |
 
 ## Sign in to a website (for bookings and orders)
 `uv run agent-login https://site.example`. Sign in, then quit that Chrome window. The agent never types passwords, codes or card numbers. It can use a card that the site already saved.
+
+## Chats, apps and courses
+- **iMessage and SMS**: the agent reads your chats and sends a text after `yes N`. The core needs Full Disk Access, as the bridge does. macOS asks for access to Contacts and Messages at the first use.
+- **WhatsApp**: install WhatsApp from the App Store on this Mac and sign in. To send, WhatsApp comes to the front and the agent presses Return, so the screen must be unlocked, and macOS must permit Accessibility for this Python.
+- **Google Drive, Docs, Sheets, Notion, Slack and others**: connect them at claude.ai/customize/connectors. The agent reads them at once. Each change runs in a background job and waits for `yes N`.
+- **Canvas**: in Canvas, make a token (Account > Settings > New Access Token) and put it in `~/.agent/canvas_token`. For another university, put its host in `~/.agent/canvas_host`.
+
+## Sleep
+The core keeps this Mac awake, on battery only from 25% charge. The display still goes dark. **A closed lid still means sleep**, and then reminders come at the next wake.
 
 ## Leave-on-time alerts
 Text your home address one time. Then alerts for events with a place say when to leave.

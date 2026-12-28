@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from claude_agent_sdk import query
 
-from agent import approvals, claude, executor, mail, store, todo, tools
+from agent import approvals, claude, executor, mail, people, plan, store, todo, tools
 from agent.calendars import when
 from agent.store import UserError
 
@@ -44,6 +44,7 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
                                        (midnight + timedelta(days=1)).isoformat())
         events = [f"- {'All day' if e['all_day'] else format(when(e['start']), '%H:%M')} {e['title']}"
                   + (f" ({e['location']})" if e["location"] else "") for e in rows] or ["- None"]
+        plan.auto(ctx.db, now, rows)
     except UserError as e:
         events = [f"- Not available: {e}"]
     try:
@@ -56,8 +57,29 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
     events, mails = list(dict.fromkeys(events)), list(dict.fromkeys(mails))
     requests = [f"- {r}" for r in approvals.pending(ctx.db)] or ["- None"]
     today = [f"- {todo._text(r)}" for r in todo.open_rows(ctx.db) if r["due"] and r["due"][:10] <= f"{now:%Y-%m-%d}"]
+    blocks = [f"- {x}" for x in plan.lines(ctx.db, now)] or ["- None"]
+    extra = await _extra(ctx, now)
     return "\n".join([f"☀️ Brief for {now:%A %Y-%m-%d}", "", "Events today:", *events, "",
-                      "Important unread mail:", *mails, "", "To do today:", *(today or ["- None"]), "", "Open requests:", *requests])
+                      "Plan for your to-dos:", *blocks, "",
+                      "Important unread mail:", *mails, "", "To do today:", *(today or ["- None"]), "", *extra, "Open requests:", *requests])
+
+
+async def _extra(ctx: tools.Context, now: datetime) -> list[str]:
+    """Sections that show only if they have something. A source that fails is not shown: the checks report it."""
+    async def get(fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except UserError as e:
+            store.audit("brief_source_failed", error=str(e))
+            return []
+    waiting, everyone, work = await asyncio.gather(
+        get(ctx.messages.waiting, now.timestamp()), get(ctx.contacts.everyone),
+        get(ctx.canvas.assignments, now, 7) if ctx.canvas.on() else asyncio.sleep(0, []))
+    sections = {
+        "Texts that wait for your answer:": [f"{c['name']}: {c['last']['text'][:100]}" for c in waiting[-6:]],
+        "Courses, due in 7 days:": [f"{when(a['due']):%a %H:%M} {a['title']} ({a['course']})" for a in work if not a["submitted"]],
+        "Birthdays:": people.birthdays(everyone, now.date())}
+    return [x for title, rows in sections.items() if rows for x in (title, *(f"- {r}" for r in rows), "")]
 
 
 async def send(db, now: datetime, run: Callable = query) -> None:

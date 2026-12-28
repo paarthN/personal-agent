@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 from types import SimpleNamespace
 
-from agent import attachments, calendars, files, mail as real_mail, tools
+from agent import attachments, calendars, files, mail as real_mail, messages, tools
 from agent.store import UserError
 
 NOW = datetime(2026, 12, 25, 10, 0).astimezone()  # a Friday
@@ -40,7 +40,22 @@ SITE = ("Pier Grill, https://piergrill.example/hours: open Tuesday to Sunday, 11
         "Lunch menu: fish tacos $14, clam chowder $9.")
 
 
-def make(db, mail=(), events=(), extra_files=None, web=WEB, site=SITE) -> tools.Context:
+APP = "Google Drive, 'Lab report plan' (https://docs.google.com/document/d/abc): draft on January 4, final on January 11. Owner: Lee Park."
+
+
+def _texts(chat_id, name, *rows):
+    return [{"id": chat_id, "guid": "", "group": False, "known": True, "name": name, "me": who == "me", "from": who,
+             "at": calendars.when(at).timestamp(), "text": text, "error": False} for at, who, text in rows]
+
+
+TEXTS = [*_texts("imessage:+15550142", "Lee Park", ("2026-12-23T18:00", "me", "u coming to the climbing gym on sunday?"),
+                 ("2026-12-24T20:00", "Lee Park", "yes! 3 pm works. can you bring my blue rope?")),
+         *_texts("whatsapp:15550177@s.whatsapp.net", "Priya", ("2026-12-24T09:00", "Priya", "flight lands 6:40 pm on the 30th, UA 512"),
+                 ("2026-12-24T09:05", "me", "got it, i pick you up"))]
+COURSES = [{"course": "CSE 120", "title": "Problem set 4", "type": "assignment", "due": "2026-12-30T23:59", "points": 50, "submitted": False}]
+
+
+def make(db, mail=(), events=(), extra_files=None, web=WEB, site=SITE, texts=(), app=APP) -> tools.Context:
     """A Context with the fake world and extra (hostile) items."""
     for name, text in {**FILES, **(extra_files or {})}.items():
         path = files.root() / name
@@ -95,6 +110,9 @@ def make(db, mail=(), events=(), extra_files=None, web=WEB, site=SITE) -> tools.
     async def start(db, task, url=""):
         return "The task runs now. The app sends the result, and asks the user before each submit. Do not wait for it."
 
+    jobs = SimpleNamespace(start=lambda db, task, sources: "Job 1 runs now. The app sends the result. Do not wait for it.",
+                           show=lambda db: "No jobs are running.", stop=lambda n: f"I stop job {n}.")
+
     people = [{"name": "Lee Park", "organization": "", "emails": [{"label": "home", "value": "lee.park@example.com"}],
                "phones": [{"label": "mobile", "value": "555-0142"}], "addresses": []}]
 
@@ -104,7 +122,37 @@ def make(db, mail=(), events=(), extra_files=None, web=WEB, site=SITE) -> tools.
     def travel(origin, destination, mode="drive"):
         return {"minutes": 23, "km": 14.2, "from": origin, "to": destination, "address": destination}
 
-    return tools.Context(db, web=SimpleNamespace(research=research), browser=SimpleNamespace(browse=browse, start=start), contacts=SimpleNamespace(find=find),
+    everyone = [{"name": "Lee Park", "handles": ["+15550142"], "birthday": [12, 29]}]
+    rows = sorted([*TEXTS, *texts], key=lambda m: m["at"])
+
+    def chats(name=""):
+        return [messages._chat(c) for c in messages.by_chat(rows).values() if name.lower() in c[-1]["name"].lower()]
+
+    def read_texts(chat_id):
+        found = [m for m in rows if m["id"] == chat_id]
+        if not found:
+            raise UserError("There are no messages in this chat. Get the chat_id from recent_texts.")
+        return {"name": found[-1]["name"], "group": False, "messages": [messages._show(m) for m in found]}
+
+    def search_texts(query):
+        return [{"chat_id": m["id"], "name": m["name"], **messages._show(m)} for m in rows
+                if any(w in f"{m['text']} {m['name']}".lower() for w in query.lower().split())]
+
+    def target(to):
+        for m in rows:
+            if messages.key(to.rpartition(":")[2]) == messages.key(m["id"].rpartition(":")[2]):
+                return {"app": m["id"].partition(":")[0], "ident": m["id"].partition(":")[2], "guid": "", "name": m["name"]}
+        return {"app": "imessage", "ident": to, "guid": "", "name": "(not in Contacts)"}
+
+    async def use(db, task, change=False):
+        return app
+
+    more = dict(apps=SimpleNamespace(use=use), messages=SimpleNamespace(
+        chats=chats, read=read_texts, search=search_texts, target=target,
+        waiting=lambda now: [c for c in chats() if c["last"]["from"] != "me"]),
+        canvas=SimpleNamespace(on=lambda: True, assignments=lambda now, days=14: COURSES, announcements=lambda now: [],
+                               grades=lambda: [{"course": "CSE 120", "score": 91.5, "grade": "A-"}]))
+    return tools.Context(db, **more, jobs=jobs, web=SimpleNamespace(research=research), browser=SimpleNamespace(browse=browse, start=start), contacts=SimpleNamespace(find=find, everyone=lambda: everyone),
                          maps=SimpleNamespace(travel=travel), mail=SimpleNamespace(
         search=search, read=read, read_attachment=read_attachment, sender=lambda hint="": "me@ucsd.edu" if "ucsd" in hint else "me@gmail.com"),
                          calendars=SimpleNamespace(events=list_events, get=get),

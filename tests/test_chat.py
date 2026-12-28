@@ -86,7 +86,9 @@ def test_two_processes_end_to_end(tmp_path):
             "import agent.brief as b\n"  # no brief: it would read the real calendar and mail
             "b.due = lambda *a: False\n"
             "import agent.watch as w\n"  # the same for the checks
-            "w.check_due = lambda *a: False\n")
+            "w.check_due = lambda *a: False\n"
+            "import agent.awake as k, asyncio\n"
+            "k.loop = lambda db: asyncio.sleep(0)\n")
 
     def start(module, **kw):
         return subprocess.Popen([sys.executable, "-c", f"{fake}from agent.{module} import main; main()"],

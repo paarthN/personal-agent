@@ -10,10 +10,11 @@ from typing import Any
 
 from claude_agent_sdk import tool
 
-from agent import (approvals, attachments, calendars, contacts, executor, files, invite, mail, maps, memory, schedule,
-                   store, todo)
+from agent import (approvals, attachments, calendars, canvas, contacts, executor, files, invite, mail, maps, memory, messages,
+                   people, plan, schedule, store, todo)
 
 SERVER = "agent"
+CHAT_LIMIT = 90  # seconds for one web tool in the chat. Longer work must not block the next text
 
 
 @dataclass
@@ -29,9 +30,14 @@ class Context:
     browser: Any = None  # the same
     contacts: Any = contacts
     maps: Any = maps
+    jobs: Any = None  # the same
+    apps: Any = None  # the same
+    messages: Any = messages
+    canvas: Any = canvas
     execute: Callable[[int, str, dict], str] = executor.run
     now: datetime = field(default_factory=lambda: datetime.now().astimezone())
     scheduled: bool = False  # claude.answer sets it: this text is a scheduled task
+    background: bool = False  # jobs.py sets it: there is no chat that waits
 
     def source(self) -> str:
         return ", ".join(["my texts", *sorted(self.sources)])
@@ -48,6 +54,15 @@ def _str(description: str) -> dict:
 
 def build(ctx: Context) -> list:
     tools = []
+
+    async def quick(work):
+        if ctx.background:
+            return await work
+        try:
+            async with asyncio.timeout(CHAT_LIMIT):
+                return await work
+        except TimeoutError:
+            raise store.UserError("This takes too long for the chat. Give the full task to start_job.")
 
     def add(name, description, schema, source=None):
         def wrap(fn):
@@ -114,7 +129,7 @@ def build(ctx: Context) -> list:
          _schema({"question": _str("Full question")}), "web")
     async def _(question):
         from agent import web
-        return await (ctx.web or web).research(question)
+        return await quick((ctx.web or web).research(question))
 
     @add("use_website", "Do one read-and-click task on public websites, for example: find the opening hours on a site, "
          "or search a shop and list the prices. It can take some minutes. It sees only the task and the address. "
@@ -123,7 +138,7 @@ def build(ctx: Context) -> list:
                  {"url": _str("Start address, if you know it")}), "web")
     async def _(task, url=""):
         from agent import browser
-        return await (ctx.browser or browser).browse(task, url)
+        return await quick((ctx.browser or browser).browse(task, url))
 
     @add("do_on_website", "Start a task on a website that can fill in and send forms, for example book a table, order, "
          "sign up for an event or cancel a booking. It uses the sites where the user signed in. The user approves each "
@@ -133,6 +148,71 @@ def build(ctx: Context) -> list:
     async def _(task, url=""):
         from agent import browser
         return await (ctx.browser or browser).start(ctx.db, task, url)
+
+    @add("recent_texts", "The user's newest chats with other people (iMessage, SMS, WhatsApp), or the chats with one person. "
+         "Gives the chat_id and the last message of each.",
+         _schema({}, {"name": _str("Name or a part of it. Empty: all chats")}), "texts")
+    async def _(name=""):
+        return await asyncio.to_thread(ctx.messages.chats, name)
+
+    @add("read_texts", "Read the newest messages of one chat with another person.",
+         _schema({"chat_id": _str("From recent_texts")}), "texts")
+    async def _(chat_id):
+        return await asyncio.to_thread(ctx.messages.read, chat_id)
+
+    @add("search_texts", "Find words in the user's chats with other people, one year back.",
+         _schema({"query": _str("All words must be in the message or the name")}), "texts")
+    async def _(query):
+        return await asyncio.to_thread(ctx.messages.search, query)
+
+    @add("unanswered_texts", "People who wrote last and wait for an answer from the user.", _schema({}), "texts")
+    async def _():
+        return await asyncio.to_thread(ctx.messages.waiting, ctx.now.timestamp())
+
+    @add("propose_text", "Send a text message (iMessage, SMS or WhatsApp) to another person. The user must approve it first.",
+         _schema({"to": _str("chat_id from recent_texts, or a phone number from find_contact"),
+                  "text": _str("Full text, in the style of the user, without a signature")}))
+    async def _(to, text):
+        return propose("send_text", approvals.text_message(await asyncio.to_thread(ctx.messages.target, to), text))
+
+    @add("about_person", "All that is known about one person: contact, birthday, memories, last mail, last texts, next events "
+         "and open to-dos.", _schema({"name": _str("Name")}), "people")
+    async def _(name):
+        return await people.card(ctx, name)
+
+    @add("canvas", "The user's university courses in Canvas: assignments with deadlines, announcements or grades.",
+         _schema({"what": {"type": "string", "enum": ["assignments", "announcements", "grades"]}},
+                 {"days": {"type": "integer", "description": "For assignments: days ahead, 14 if empty"}}), "canvas")
+    async def _(what, days=14):
+        if what == "assignments":
+            return await asyncio.to_thread(ctx.canvas.assignments, ctx.now, days)
+        return await asyncio.to_thread(*((ctx.canvas.announcements, ctx.now) if what == "announcements" else (ctx.canvas.grades,)))
+
+    @add("use_app", "Do one task in the apps that the user connected to Claude: Google Drive, Docs and Sheets, and others such "
+         "as Notion or Slack. "
+         + ("It can also change things; the user approves each change." if ctx.background else
+            "Here it can only find and read. To change something in an app, give the full task to start_job.")
+         + " It sees only the task.", _schema({"task": _str("Full task with all necessary context")}), "apps")
+    async def _(task):
+        from agent import apps
+        return await quick((ctx.apps or apps).use(ctx.db, task, ctx.background))
+
+    @add("start_job", "Start long work in the background, for example research with many sources, a comparison, or a "
+         "summary of many emails. It returns at once; the app sends the result later. It sees only the task.",
+         _schema({"task": _str("Full task with all necessary facts, and what the result must contain")}))
+    async def _(task):
+        from agent import jobs
+        return (ctx.jobs or jobs).start(ctx.db, task, ctx.sources)
+
+    @add("list_jobs", "List the background jobs that run now.", _schema({}))
+    async def _():
+        from agent import jobs
+        return (ctx.jobs or jobs).show(ctx.db)
+
+    @add("stop_job", "Stop one background job.", _schema({"number": {"type": "integer"}}))
+    async def _(number):
+        from agent import jobs
+        return (ctx.jobs or jobs).stop(number)
 
     @add("find_contact", "Find a person in the user's Contacts: email addresses, phone numbers and addresses.",
          _schema({"name": _str("Name or a part of it")}), "contacts")
@@ -160,18 +240,33 @@ def build(ctx: Context) -> list:
         return "Saved. The app shows this to the user."
 
     due = _str("Deadline in local time: YYYY-MM-DDTHH:MM, or YYYY-MM-DD if the user gives no time")
+    minutes = {"type": "integer", "minimum": 5, "maximum": plan.MAX_MINUTES, "description": "Estimate of the work"}
     remind = _str("First reminder, local time, YYYY-MM-DDTHH:MM. Empty with a due time: the app selects one")
 
     @add("add_todo", "Add one thing that the user must do. With a time, the app reminds the user until it is done.",
-         _schema({"text": _str("What to do, short, without the time")}, {"due": due, "remind_at": remind}))
-    async def _(text, due="", remind_at=""):
-        block = todo.create(ctx.db, text, ctx.now, ctx.source(), due, remind_at)
+         _schema({"text": _str("What to do, short, without the time")}, {"due": due, "remind_at": remind, "minutes": minutes}))
+    async def _(text, due="", remind_at="", minutes=0):
+        block = todo.create(ctx.db, text, ctx.now, ctx.source(), due, remind_at, minutes)
         ctx.notes.append(block)
         return f"{block}\nThe app shows this to the user."
 
     @add("list_todos", "List the open to-dos with their numbers.", _schema({}), "to-do list")
     async def _():
         return todo.show(ctx.db)
+
+    @add("free_time", "The free times of one day between events and planned to-dos.",
+         _schema({"date": _str("YYYY-MM-DD")}))
+    async def _(date):
+        return json.dumps(await plan.gaps(ctx.db, date, ctx.now, ctx.calendars), ensure_ascii=False)
+
+    @add("plan_todos", "Put open to-dos at times in the day plan, move them, or take them out. The times must be free.",
+         _schema({"items": {"type": "array", "items": _schema(
+             {"number": {"type": "integer", "description": "Number of the to-do"},
+              "start": _str("Local time, YYYY-MM-DDTHH:MM. Empty: take it out of the plan")}, {"minutes": minutes})}}))
+    async def _(items):
+        block = await plan.put(ctx.db, items, ctx.now, ctx.calendars)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
 
     @add("change_todo", "Change the text or the times of one open to-do.",
          _schema({"number": {"type": "integer"}}, {"text": _str("New text"), "due": due, "remind_at": remind}))

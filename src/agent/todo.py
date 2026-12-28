@@ -9,6 +9,7 @@ from agent.store import UserError
 
 MAX_OPEN = 200
 MAX_TEXT = 500
+MINUTES = 30  # block in the day plan for a to-do without an estimate
 GAPS = (30, 60, 120, 240)  # minutes between reminders. After these: one each day at MORNING
 MORNING = 9
 QUIET_START, QUIET_END = 23, 8  # only a time that I set myself can break these hours
@@ -48,7 +49,8 @@ def _times(due: str, remind_at: str, now: datetime) -> tuple[str, str]:
 def _text(row) -> str:
     due = row["due"]
     due = f" (due {when(due):{'%a %Y-%m-%d %H:%M' if len(due) > 10 else '%a %Y-%m-%d'}})" if due else ""
-    return f"{row['id']}: {row['text']}{due}"
+    plan = f" (planned {when(row['plan_at']):%a %Y-%m-%d %H:%M}, {row['minutes'] or MINUTES} min)" if row["plan_at"] else ""
+    return f"{row['id']}: {row['text']}{due}{plan}"
 
 
 def open_rows(db) -> list:
@@ -73,7 +75,8 @@ def _next(row) -> str:
     return f"\nI remind you: {when(row['remind_at']):%a %Y-%m-%d %H:%M}" if row["remind_at"] else ""
 
 
-def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: str = "") -> str:
+def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: str = "",
+           minutes: int = 0) -> str:
     text = _clean(text)
     due, remind_at = _times(due, remind_at, now)
     rows = open_rows(db)
@@ -82,8 +85,8 @@ def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: 
         raise UserError(f"To-do {same[0]} is the same and is open already.")
     if len(rows) >= MAX_OPEN:
         raise UserError(f"There are {MAX_OPEN} open to-dos already.")
-    row = db.execute("INSERT INTO todos(text, due, remind_at) VALUES (?, ?, ?) RETURNING *",
-                     (text, due, remind_at)).fetchall()[0]
+    row = db.execute("INSERT INTO todos(text, due, remind_at, minutes) VALUES (?, ?, ?, ?) RETURNING *",
+                     (text, due, remind_at, max(0, minutes))).fetchall()[0]
     store.audit("todo_created", id=row["id"], text=text, due=due, remind_at=remind_at, source=source)
     return f"☑️ To-do {_text(row)}{_next(row)}"
 
@@ -135,7 +138,7 @@ def command(db, text: str, now: datetime) -> str | None:
             return close(db, n, "done" if m[1] == "done" else "dropped")
         row = _get(db, n)
         later = _local(now + timedelta(minutes=int(m[3]) * _UNITS[m[4]]))
-        db.execute("UPDATE todos SET remind_at = ?, nags = 0 WHERE id = ?", (later, n))
+        db.execute("UPDATE todos SET remind_at = ?, nags = 0, plan_at = '' WHERE id = ?", (later, n))
         return f"💤 I remind you {when(later):%a %H:%M}: {row['text']}"
     except UserError as e:
         return str(e)
@@ -145,7 +148,8 @@ def fire(db, now: datetime) -> None:
     """Send all due reminders in one message and set the next time of each."""
     rows = [r for r in open_rows(db) if r["remind_at"] and when(r["remind_at"]) <= now]
     # A repeat waits for the end of the quiet hours. The first one is at the time that I set.
-    if not (rows := [r for r in rows if not (r["nags"] and quiet(now))]):
+    # A to-do in the plan gets a text at its planned time, so its repeats wait too.
+    if not (rows := [r for r in rows if not (r["nags"] and (quiet(now) or r["plan_at"]))]):
         return
     one = len(rows) == 1
     db.execute("BEGIN IMMEDIATE")

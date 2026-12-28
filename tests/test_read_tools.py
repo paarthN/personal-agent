@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from test_claude import call
 
-from agent import bridge, calendars, contacts, files, mail, maps, osa, tools
+from agent import bridge, calendars, contacts, files, mail, maps, messages, osa, tools
 from agent.store import UserError
 
 real_run = subprocess.run
@@ -69,7 +69,9 @@ def test_scripts_compile(tmp_path):
     for script, lang in ((mail.SENDERS, "AppleScript"),
                          (mail.WRITE, "AppleScript"), (bridge.SEND, "AppleScript"), (calendars.CREATE, "JavaScript"),
                          (calendars.EDIT, "JavaScript"),
-                         (calendars.LIST, "JavaScript"), (maps.ETA, "JavaScript"), (contacts.FIND, "JavaScript")):
+                         (calendars.LIST, "JavaScript"), (maps.ETA, "JavaScript"), (contacts.FIND, "JavaScript"),
+                         (contacts.EVERYONE, "JavaScript"), (messages.SEND, "AppleScript"),
+                         (messages.SEND_WHATSAPP, "AppleScript")):
         r = real_run(["osacompile", "-l", lang, "-o", str(tmp_path / "x.scpt"), "-"],
                      input=script, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr

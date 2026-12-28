@@ -26,7 +26,8 @@ def eval_hash(root=ROOT):
     """Hash of all code that can change the behavior of the model."""
     h = hashlib.sha256()
     for f in [*sorted((root / "src/agent").glob("*.py")), *sorted((root / "evals").glob("*.py"))]:
-        if f.name in ("claude.py", "tools.py", "memory.py", "approvals.py", "brief.py", "web.py", "browser.py", "todo.py", "watch.py") or f.parent.name == "evals":
+        if f.name in ("claude.py", "tools.py", "memory.py", "approvals.py", "brief.py", "web.py", "browser.py", "todo.py", "watch.py", "plan.py", "jobs.py",
+                      "apps.py", "messages.py", "people.py", "canvas.py") or f.parent.name == "evals":
             h.update(f.name.encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()
 

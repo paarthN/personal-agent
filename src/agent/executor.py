@@ -3,7 +3,7 @@ import hashlib
 import os
 import shutil
 
-from agent import approvals, calendars, files, mail, store
+from agent import approvals, calendars, files, mail, messages, store
 from agent.store import UserError
 
 
@@ -57,12 +57,12 @@ def _check_attachments(p):
 
 
 def _web_submit(n, p):
-    """The website task holds the open page. Tell it to click."""
+    """The task beside the chat waits. Tell it to continue."""
     waits = approvals.waiting.pop(n, None)
     if waits is None or waits.done():
-        raise UserError("The website task ended, so nothing was submitted. Ask for it again.")
+        raise UserError("The task ended, so nothing was submitted. Ask for it again.")
     waits.set_result(True)
-    return "I submit it now. The result comes in a new message."
+    return "I do it now. The result comes in a new message."
 
 
 def _save_draft(n, p):
@@ -77,5 +77,11 @@ def _send_mail(n, p):
     return f"The email is sent to {', '.join(p['to'] + p['cc'] + p['bcc'])}."
 
 
+def _send_text(n, p):
+    messages.send(p)
+    return f"The text is sent to {p['name']}."
+
+
 _ACTIONS = {"create_file": _create_file, "edit_file": _edit_file, "create_event": _create_event,
-            "edit_event": _edit_event, "save_draft": _save_draft, "send_mail": _send_mail, "web_submit": _web_submit}
+            "edit_event": _edit_event, "save_draft": _save_draft, "send_mail": _send_mail, "web_submit": _web_submit,
+            "app_change": _web_submit, "send_text": _send_text}

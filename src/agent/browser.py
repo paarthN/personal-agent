@@ -48,7 +48,6 @@ SYSTEM = f"""You do one read-and-click task on public websites with a browser. T
 
 ACT_TIMEOUT = 45 * 60
 ACT_ACTIONS = 80
-ANSWER_TIME = 15 * 60  # wait for `yes N`
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 SYSTEM_ACT = f"""You do one task for the user on websites with a browser, for example a booking, an order or a form. Then you answer in plain text with the result: what is booked or sent, the date, the price and the confirmation number, if the page shows them.
@@ -576,19 +575,8 @@ async def _ask_user(db, facts: dict) -> None:
     fields = [[_visible(n, 80), _visible(v, 300)] for n, v in facts["fields"]]
     if len(fields) > 40:
         raise UserError("Refused: this form has too many fields to show to the user.")
-    n, block = approvals.propose(db, "web_submit", {
+    await approvals.ask(db, "web_submit", {
         "fields": fields, **{k: _visible(facts[k], 500) for k in ("title", "url", "button", "summary")}})
-    answer = approvals.waiting[n] = asyncio.get_running_loop().create_future()
-    store.add_out(db, f"{block}\nI wait {ANSWER_TIME // 60} minutes.")
-    try:
-        ok = await asyncio.wait_for(answer, ANSWER_TIME)
-    except TimeoutError:
-        raise UserError("Not submitted: the user did not answer in time. Stop now and say so.")
-    finally:
-        approvals.waiting.pop(n, None)
-        db.execute("UPDATE requests SET state = 'expired' WHERE id = ? AND state = 'pending'", (n,))
-    if not ok:
-        raise UserError("Not submitted: the user rejected it. Stop now and say so.")
 
 
 async def _act(db, task: str, url: str, run: Callable, make_browser: Callable) -> str:
@@ -635,7 +623,7 @@ def stop_job() -> None:
 
 def recover(db) -> None:
     """At start: a task that ran at the crash is gone. Its page is gone too, so its numbers must not work."""
-    db.execute("UPDATE requests SET state = 'expired' WHERE kind = 'web_submit' AND state = 'pending'")
+    db.execute("UPDATE requests SET state = 'expired' WHERE kind IN ('web_submit', 'app_change') AND state = 'pending'")
     if task := store.get_setting(db, "web_job"):
         store.push(db, f"🌐 The agent restarted during this website task: {task[:300]}\nIf you approved a submit, "
                        "check the site. Then ask again.", "web_job", "")

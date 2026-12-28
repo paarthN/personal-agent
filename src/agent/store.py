@@ -41,12 +41,23 @@ CREATE TABLE IF NOT EXISTS todos(
   remind_at TEXT NOT NULL DEFAULT '',           -- local time without a zone, or empty: no reminder
   nags INTEGER NOT NULL DEFAULT 0,              -- reminders sent since I set the time
   state TEXT NOT NULL DEFAULT 'open');          -- open, done, dropped
+CREATE TABLE IF NOT EXISTS jobs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'running',        -- running, done, failed, stopped
+  created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts(              -- one for each near event
   key TEXT PRIMARY KEY, at TEXT NOT NULL, start TEXT NOT NULL, text TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'new');           -- new, sent
 CREATE TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY, at REAL NOT NULL);  -- mail that watch.py judged
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+# Columns that an older database does not have.
+PLAN = {"minutes": "INTEGER NOT NULL DEFAULT 0",       # estimate; 0: not known
+        "plan_at": "TEXT NOT NULL DEFAULT ''",         # start of the block in the day plan, local time
+        "plan_started": "INTEGER NOT NULL DEFAULT 0",  # 1: I got the text at the start
+        "moves": "INTEGER NOT NULL DEFAULT 0"}         # times that code moved the block
 
 
 def home() -> Path:
@@ -64,6 +75,8 @@ def open_db(path: Path | None = None) -> sqlite3.Connection:
         fcntl.flock(lock, fcntl.LOCK_EX)
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        for name in PLAN.keys() - {r["name"] for r in db.execute("PRAGMA table_info(todos)")}:
+            db.execute(f"ALTER TABLE todos ADD COLUMN {name} {PLAN[name]}")
     return db
 
 

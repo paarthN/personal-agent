@@ -27,6 +27,14 @@ function find(store, a, b) {
   for (var i = 0; i < Number(found.count); i++) out.push(found.objectAtIndex(i));
   return out;
 }
+function guests(e) {
+  var out = [], all = e.hasAttendees ? e.attendees : null;
+  for (var i = 0; all && i < Math.min(10, Number(all.count)); i++) {
+    var p = all.objectAtIndex(i);
+    if (!p.isCurrentUser) out.push(text(p.name) + '|' + text(p.URL.absoluteString).replace(/^mailto:/i, ''));
+  }
+  return out;
+}
 function text(x) { var v = ObjC.unwrap(x); return v === undefined || v === null ? '' : String(v); }
 """
 
@@ -36,7 +44,7 @@ function run(argv) {
     return {id: text(e.eventIdentifier), start: Number(e.startDate.timeIntervalSince1970),
       end: Number(e.endDate.timeIntervalSince1970), all_day: Boolean(e.isAllDay),
       title: text(e.title), location: text(e.location), calendar: text(e.calendar.title),
-      has_guests: Boolean(e.hasAttendees)};
+      has_guests: Boolean(e.hasAttendees), guests: guests(e)};
   }));
 }
 """

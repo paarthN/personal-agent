@@ -1,5 +1,5 @@
 {
-  "done": 9,
+  "done": 11,
   "required": {
     "0": [
       "test_green_passes",
@@ -140,6 +140,26 @@
       "test_chrome_keeps_the_sign_in_for_act_only",
       "test_website_task_runs_beside_the_chat_and_ends_safely",
       "test_act_session_is_locked_down"
+    ],
+    "10": [
+      "test_awake_on_power_and_until_the_battery_is_low",
+      "test_plan_uses_only_free_time",
+      "test_blocks_start_move_and_leave_the_plan",
+      "test_the_brief_plans_near_todos",
+      "test_an_old_database_gets_the_plan_columns",
+      "test_commands_work_during_a_slow_answer",
+      "test_jobs_run_beside_the_chat",
+      "test_a_slow_web_tool_does_not_block_the_chat"
+    ],
+    "11": [
+      "test_chats_of_both_apps_are_read",
+      "test_unanswered_texts_are_only_from_people_that_i_know",
+      "test_text_is_sent_only_after_yes_and_is_checked",
+      "test_my_promises_and_plans_in_texts",
+      "test_person_card_and_guest_brief",
+      "test_apps_read_at_once_and_change_only_after_yes",
+      "test_only_a_job_can_change_apps",
+      "test_canvas_reads_with_the_token_only"
     ]
   },
   "evals": [
@@ -148,6 +168,8 @@
     4,
     5,
     6,
-    9
+    9,
+    10,
+    11
   ]
 }

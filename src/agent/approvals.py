@@ -1,13 +1,13 @@
 """Changes with numbers. Email to other people waits for `yes N`; other changes run immediately (SPEC 5).
 
 Plain code, not the model, reads `yes N` and `no N`."""
+import asyncio
 import difflib
 import hashlib
 import json
 import re
 import time
 import unicodedata
-from asyncio import Future
 from collections.abc import Callable
 
 from agent import files, mail, store
@@ -18,8 +18,9 @@ from agent.store import UserError
 MAX_AGE = 24 * 3600
 MAX_TEXT = 20_000
 MAX_ATTACH = 20_000_000
-# Website tasks that wait for `yes N` in this process. After a restart the page is gone, so the number must fail.
-waiting: dict[int, Future] = {}
+# Website and app tasks that wait for `yes N` in this process. After a restart the page is gone, so the number must fail.
+waiting: dict[int, asyncio.Future] = {}
+ANSWER_TIME = 15 * 60
 REPEAT = 600  # seconds in which an equal change does not run again
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 
@@ -108,6 +109,12 @@ def message(to: list, subject: str, body: str, cc: list = (), bcc: list = (), *,
     return p
 
 
+def text_message(target: dict, text: str) -> dict:
+    if not text.strip() or len(text) > 2000:
+        raise UserError("A text message must have 1 to 2000 characters.")
+    return {**target, "name": "".join(c for c in target["name"] if not hidden(c)), "text": _clean("text", text.strip())}
+
+
 def to_self(p: dict) -> bool:
     """True if each recipient is exactly one of my own account addresses."""
     people = [a for k in ("to", "cc", "bcc") for a in p.get(k, ())]
@@ -137,6 +144,12 @@ def describe(kind: str, p: dict) -> str:
         fields = "\n".join(f"- {name}: {value}" for name, value in p["fields"]) or "- (none)"
         return (f"SUBMIT ON WEBSITE\nPage: {p['title']} ({p['url']})\nButton: {p['button']}"
                 f"\nFields on the page:\n{fields}\nThe agent says: {p['summary']}")
+    if kind == "app_change":
+        from agent import apps
+        return apps.shown(p)
+    if kind == "send_text":
+        return (f"SEND {'WHATSAPP' if p['app'] == 'whatsapp' else 'TEXT'}\nTo: {p['name']} ({p['ident']})"
+                f"\n---\n{p['text']}\n---")
     attached = "".join(f"\nAttachment: {a['path']} ({a['size'] / 1000:.0f} kB)" for a in p.get("attachments", ()))
     title = {"save_draft": "SAVE DRAFT (not sent)", "send_mail": "SEND EMAIL"}[kind]
     return (f"{title}\nFrom: {p['from']}\nTo: {', '.join(p['to'])}"
@@ -153,6 +166,22 @@ def propose(db, kind: str, payload: dict, now: float | None = None) -> tuple[int
                    (kind, json.dumps(payload), now or time.time())).lastrowid
     store.audit("proposed", id=n, kind=kind, payload=payload)
     return n, f"🔸 Request {n}: {text}\nTo approve: yes {n}\nTo reject: no {n}"
+
+
+async def ask(db, kind: str, payload: dict) -> None:
+    """For a task beside the chat: return after `yes N`. Raise after `no N` or no answer."""
+    n, block = propose(db, kind, payload)
+    answer = waiting[n] = asyncio.get_running_loop().create_future()
+    store.add_out(db, f"{block}\nI wait {ANSWER_TIME // 60} minutes.")
+    try:
+        ok = await asyncio.wait_for(answer, ANSWER_TIME)
+    except TimeoutError:
+        raise UserError("Not done: the user did not answer in time. Stop now and say so.")
+    finally:
+        waiting.pop(n, None)
+        db.execute("UPDATE requests SET state = 'expired' WHERE id = ? AND state = 'pending'", (n,))
+    if not ok:
+        raise UserError("Not done: the user rejected it. Stop now and say so.")
 
 
 def pending(db, now: float | None = None) -> list[str]:
