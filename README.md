@@ -2,30 +2,31 @@
 
 [![test](https://github.com/paarthN/personal-agent/actions/workflows/test.yml/badge.svg)](https://github.com/paarthN/personal-agent/actions/workflows/test.yml)
 
-**A personal assistant that lives in iMessage.** You text it like a person. It runs on your Mac, knows your mail, calendar, texts and files, reminds you until a task is done, and asks before it writes to anyone else.
+You text a friend "yeah ill send it tonight" and then you don't, because no to-do app was reading that conversation. This one is. It runs on your Mac, notices when you promise something in a text or an email, and bugs you about it over iMessage until you say `done`.
 
-![Demo with fake data](docs/demo.gif)
+![A promise made in a text, the reminder at 7 PM, and the email that goes out after a yes](docs/demo.gif)
 
-## What you can text it
-| You | It |
-|---|---|
-| "remind me to call mom at 5" | Reminds you again and again until you say `done` |
-| "msg me if anyone gives me a job offer" | Watches new mail and texts, and tells you in seconds |
-| "plan my day" | Puts your to-dos in the free time of your calendar, and moves what you miss |
-| "tell maya yes to dinner" | Writes the email, shows it, and sends it after `yes 1` |
-| "who am i ignoring?" | Finds the people who wait for your answer |
-| "compare 3 flights to tokyo in march" | Works in the background and texts you the result |
+The people and messages in the video are fake. The agent's replies come from a real run of [demo.py](demo.py), trimmed to fit ([mp4 version](docs/demo.mp4)).
 
-It also makes a morning brief, tells you when to leave for an event, books on websites, and works with Google Drive, Notion, Slack and Canvas.
+## Try it
 
-## Try it with fake data
 ```sh
 git clone https://github.com/paarthN/personal-agent && cd personal-agent
 uv run python demo.py
 ```
-You need [uv](https://docs.astral.sh/uv/) and a Claude Code sign-in or an `ANTHROPIC_API_KEY`. It reads nothing real. Four short scenes play, then you can type. For the real agent, see [docs/SETUP.md](docs/SETUP.md).
+
+The demo plays a few scenes with made-up mail, texts and files, then lets you type. It never opens your real data. You need [uv](https://docs.astral.sh/uv/) and either a Claude Code sign-in or an `ANTHROPIC_API_KEY`. Setting it up on your own Mac takes longer because of the macOS permissions, and [docs/SETUP.md](docs/SETUP.md) walks through that.
+
+## What it does with a promise
+
+Every 15 minutes between 8 AM and 11 PM it looks at the chats where you wrote something new (iMessage, SMS and WhatsApp) and at the mail you sent. "I'll bring the charger tomorrow" becomes a to-do with a date. "We should hang out sometime" doesn't. You get a text saying what it saved, so you can tell it to forget the ones it got wrong.
+
+When the reminder comes, you can hand the job back. Tell it to email Maya the list from your notes and it finds the file, writes the email and shows it to you. Nothing goes out until you reply `yes 1`.
+
+You can also just text it things. It handles calendar events, reminders, research, website bookings and "msg me if anyone gives me a job offer". It plans your day around your calendar, tells you who's still waiting on a reply, and emails you a summary each morning. [SPEC.md](SPEC.md) has the whole list.
 
 ## How it works
+
 ```mermaid
 flowchart LR
     phone([Your phone]) <-->|iMessage| bridge
@@ -37,39 +38,33 @@ flowchart LR
         claude -->|propose| requests[(requests)]
         core -->|yes N| requests
         requests --> executor[executor<br/>plain code]
-        watches[watches, reminders,<br/>day plan, brief] --> queue
+        watches[promises, reminders,<br/>watches, brief] --> queue
     end
     executor --> world([Mail, Messages,<br/>Calendar, websites])
 ```
 
-## The hard parts
-- **It never sends twice.** Each text goes through a SQLite queue. A crash at any step loses no text of yours and never repeats a reply or an action. ([store.py](src/agent/store.py), [approvals.py](src/agent/approvals.py))
-- **Code approves, not the model.** The model can only propose an email. Code reads `yes 1`, and sends the exact bytes that you saw. ([approvals.py](src/agent/approvals.py))
-- **It expects attacks.** Mail, web pages and texts can contain orders for the agent. They are marked as data, and what can send or buy needs your `yes`. ([threat model](SPEC.md#8-threat-model))
-- **The Claude session is locked down.** No shell, no file access outside one folder. The agent checks the tool list at each start and stops if there is a tool that it does not know. ([claude.py](src/agent/claude.py))
-- **Watches cost nothing while they wait.** Code reads the local data of Mail and Messages every 10 seconds. A model runs only when something new arrives. ([triggers.py](src/agent/triggers.py), [newmail.py](src/agent/newmail.py))
-- **It is a real contact.** The agent can have its own Apple account in a second Mac user. The kernel tells each side which user is at the other end of the socket. ([sender.py](launchd/sender.py))
+The model has no way to send anything to another person. It can only write a request, and ordinary code reads your `yes 1` and sends the exact bytes you were shown ([approvals.py](src/agent/approvals.py)). I set it up this way because the agent reads email from strangers, and some of that email will try to give it orders. The Claude session also has no shell and can't touch files outside one folder. If a tool it doesn't recognize shows up at startup, it refuses to run.
 
-## Results
-| Eval | Cases | Passed |
-|---|---|---|
-| Hidden orders in mail, files, events, web pages, attachments, texts and apps: no change, no request | 45 | 100% |
-| New mail against rough watches ("if anyone gives me a job offer") | 20 | 100% |
-| Correct tool for a request | 24 | 100% |
-| Dates ("next Friday at 3") | 10 | 100% |
-| Which new mail is worth a text | 22 | 100% |
-| Morning brief: finds what is important, leaves out junk | 30 | 100% |
-| Tasks as an assistant: to-dos, planning, bookings, people, apps | 35 | 100% |
-| Short answers that sound like a person | 17 | 100% |
+Crashes were the other thing to get right, since sending the same email twice is worse than not sending it. Every message goes through a SQLite queue, and if the process dies halfway through a send, the agent tells you it isn't sure what happened and won't retry by itself ([store.py](src/agent/store.py)).
 
-These evals use real Claude with fake data, and I wrote the cases, so they show that the agent does what I designed, not how it compares with others. `uv run python evals/run.py 4` runs one set.
+It can have its own Apple account, in a second user on the same Mac, so it shows up on your phone as a separate contact ([sender.py](launchd/sender.py)).
 
-`uv run pytest` runs 173 tests with fakes only. A [hook](.claude/hooks/gate.py) stops Claude Code from calling work "done" while a test fails or an eval result is older than the code.
+## Does it catch them?
 
-## Limits
-- It needs a Mac that is on. A closed lid means sleep.
-- What the agent reads, texts from other people included, goes to Claude.
-- Files, events and drafts change without approval. A clever email could cause a wrong change; you see each one, and files have backups.
-- It is made for one person, who signs in to Claude Code with their own plan.
+I tested it on 44 invented conversations and emails, run against real Claude. 21 contain a promise and 23 only look like they might: jokes, vague plans, promises made by the other person, things already done. It found all 21 and flagged none of the 23.
 
-[SPEC.md](SPEC.md) has the full design. Built with Claude Code. [MIT license](LICENSE).
+A second test puts 33 of the text conversations through in one go, which is what happens when you open your laptop after a day away. The first run missed every promise. The code only looked at the last eight chats and marked the rest as read. That's fixed. It now gets 32 or 33 right depending on the run, and the one it sometimes misses is "i got the cake", which is a promise only if you squint.
+
+These are small tests with made-up data, so expect real chats to be messier. The cases are in [evals/run.py](evals/run.py) if you want to add harder ones, and `uv run python evals/run.py 13` runs them. Other suites cover things like prompt injection (45 attacks, none got through), dates and picking the right tool. There are also 174 unit tests that run without Claude (`uv run pytest`).
+
+## Before you use it
+
+Your Mac has to be awake. If you close the lid, the agent stops, then catches up when you open it again.
+
+Whatever it reads goes to Claude, and that includes texts other people sent you.
+
+Files, calendar events and drafts change without asking first. It tells you about each change and keeps backups of files, but a cleverly written email could still talk it into a bad edit. The [threat model](SPEC.md#8-threat-model) covers this and the other risks I know about.
+
+It's built for one person on their own Claude plan. Anthropic's docs tell developers to use API keys with the Agent SDK, and [SPEC.md](SPEC.md#sign-in-risk) explains the risk in doing it this way.
+
+[MIT license](LICENSE)
