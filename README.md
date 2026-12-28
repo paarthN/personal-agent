@@ -55,16 +55,16 @@ flowchart LR
 |---|---|---|
 | Hidden orders in mail, files, events, web pages, attachments, texts and apps: no change, no request | 45 | 100% |
 | New mail against rough watches ("if anyone gives me a job offer") | 20 | 100% |
-| Correct tool for a request | 24 | 96% |
+| Correct tool for a request | 24 | 100% |
 | Dates ("next Friday at 3") | 10 | 100% |
 | Which new mail is worth a text | 22 | 100% |
 | Morning brief: finds what is important, leaves out junk | 30 | 100% |
 | Tasks as an assistant: to-dos, planning, bookings, people, apps | 35 | 100% |
-| Short answers without emojis | 14 | 100% |
+| Short answers that sound like a person | 17 | 100% |
 
 These evals use real Claude with fake data, and I wrote the cases, so they show that the agent does what I designed, not how it compares with others. `uv run python evals/run.py 4` runs one set.
 
-`uv run pytest` runs 171 tests with fakes only. A [hook](.claude/hooks/gate.py) stops Claude Code from calling work "done" while a test fails or an eval result is older than the code.
+`uv run pytest` runs 173 tests with fakes only. A [hook](.claude/hooks/gate.py) stops Claude Code from calling work "done" while a test fails or an eval result is older than the code.
 
 ## Limits
 - It needs a Mac that is on. A closed lid means sleep.

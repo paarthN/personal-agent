@@ -39,6 +39,18 @@ class Context:
     scheduled: bool = False  # claude.answer sets it: this text is a scheduled task
     background: bool = False  # jobs.py sets it: there is no chat that waits
 
+    receipts: list = field(default_factory=list)  # changes that the model must confirm in its own words
+
+    def tell(self, receipt: str) -> str:
+        """Report a change to the user's own things. Return the result for the model.
+
+        The model says it, because that sounds better. claude.answer shows it if the model does not."""
+        if self.background or self.scheduled:
+            self.notes.append(receipt)
+            return f"{receipt}\nThe app shows this to the user."
+        self.receipts.append(receipt)
+        return f"{receipt}\nThe app does not show this. Tell the user in your own words."
+
     def source(self) -> str:
         return ", ".join(["my texts", *sorted(self.sources)])
 
@@ -236,19 +248,16 @@ def build(ctx: Context) -> list:
     async def _(address, mode="drive"):
         store.set_setting(ctx.db, "home", approvals._clean("address", address.strip(), one_line=True))
         store.set_setting(ctx.db, "travel_mode", mode)
-        ctx.notes.append(f"Home: {address.strip()} ({mode})")
-        return "Saved. The app shows this to the user."
+        return ctx.tell(f"I saved this: your home address, {address.strip()}")
 
     due = _str("Deadline in local time: YYYY-MM-DDTHH:MM, or YYYY-MM-DD if the user gives no time")
     minutes = {"type": "integer", "minimum": 5, "maximum": plan.MAX_MINUTES, "description": "Estimate of the work"}
     remind = _str("First reminder, local time, YYYY-MM-DDTHH:MM. Empty with a due time: the app selects one")
 
     @add("add_todo", "Add one thing that the user must do. With a time, the app reminds the user until it is done.",
-         _schema({"text": _str("What to do, short, without the time")}, {"due": due, "remind_at": remind, "minutes": minutes}))
+         _schema({"text": _str("What to do, short, without the time, such as: call Mom")}, {"due": due, "remind_at": remind, "minutes": minutes}))
     async def _(text, due="", remind_at="", minutes=0):
-        block = todo.create(ctx.db, text, ctx.now, ctx.source(), due, remind_at, minutes)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(todo.create(ctx.db, text, ctx.now, ctx.source(), due, remind_at, minutes))
 
     @add("list_todos", "List the open to-dos with their numbers.", _schema({}), "to-do list")
     async def _():
@@ -264,23 +273,17 @@ def build(ctx: Context) -> list:
              {"number": {"type": "integer", "description": "Number of the to-do"},
               "start": _str("Local time, YYYY-MM-DDTHH:MM. Empty: take it out of the plan")}, {"minutes": minutes})}}))
     async def _(items):
-        block = await plan.put(ctx.db, items, ctx.now, ctx.calendars)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(await plan.put(ctx.db, items, ctx.now, ctx.calendars))
 
     @add("change_todo", "Change the text or the times of one open to-do.",
          _schema({"number": {"type": "integer"}}, {"text": _str("New text"), "due": due, "remind_at": remind}))
     async def _(number, **changes):
-        block = todo.update(ctx.db, number, ctx.now, **changes)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(todo.update(ctx.db, number, ctx.now, **changes))
 
     @add("close_todo", "Close one to-do: done, or dropped if it is no longer necessary.",
          _schema({"number": {"type": "integer"}, "state": {"type": "string", "enum": ["done", "dropped"]}}))
     async def _(number, state):
-        block = todo.close(ctx.db, number, state)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(todo.close(ctx.db, number, state))
 
     @add("search_chats", "Search all old chats with the user, and messages that the app sent, such as reminders, mail "
          "alerts and website results.",
@@ -300,15 +303,18 @@ def build(ctx: Context) -> list:
     async def _(text, kind="fact", replaces=0):
         source = ctx.source()
         n = memory.save(text, source, kind)
-        if replaces and memory.forget(replaces):
-            ctx.notes.append(f"Memory {replaces} is replaced.")
-        ctx.notes.append(f"Saved: {text.strip()}{'' if source == 'my texts' else f' (source: {source})'} (undo: forget {n})")
-        return f"Saved as memory {n}."
+        if replaces:
+            memory.forget(replaces)
+        return ctx.tell(f"I'll remember this: {text.strip()}{'' if source == 'my texts' else f' (source: {source}. To undo: forget {n})'}")
 
     def change(kind, payload):
         result, block = approvals.run_now(ctx.db, kind, payload, ctx.execute)
         # A scheduled email is in my inbox. The chat gets only the short line.
-        ctx.notes.append(result if ctx.scheduled and kind == "send_mail" else block)
+        if ctx.scheduled and kind == "send_mail":
+            block = result
+        if result.startswith("Done"):
+            return f"{result}\n{ctx.tell(block)}"
+        ctx.notes.append(block)
         return f"{result} The app shows this result to the user."
 
     def propose(kind, payload):
@@ -393,9 +399,7 @@ def build(ctx: Context) -> list:
                               "description": "Both, if the user does not say where"},
                   "once": {"type": "boolean", "description": "true only for one awaited thing, such as one answer from one person"}}))
     async def _(what, label, sources, once):
-        block = triggers.create(ctx.db, what, sources, once, ctx.source(), label)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(triggers.create(ctx.db, what, sources, once, ctx.source(), label))
 
     @add("list_watches", "List the active watches with their numbers.", _schema({}))
     async def _():
@@ -403,9 +407,7 @@ def build(ctx: Context) -> list:
 
     @add("remove_watch", "Stop one watch.", _schema({"number": {"type": "integer"}}))
     async def _(number):
-        block = triggers.remove(ctx.db, number)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(triggers.remove(ctx.db, number))
 
     @add("create_schedule", "Do a task later: one time, or again and again. At that time you get the task as a text. "
          "Only these repeats are possible.",
@@ -421,9 +423,7 @@ def build(ctx: Context) -> list:
     async def _(task, **rule):
         if ctx.scheduled:
             raise store.UserError("A scheduled task cannot create a schedule.")
-        block = schedule.create(ctx.db, task, schedule.make_rule(**rule), ctx.now, ctx.source())
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(schedule.create(ctx.db, task, schedule.make_rule(**rule), ctx.now, ctx.source()))
 
     @add("list_schedules", "List the active scheduled tasks with their numbers.", _schema({}))
     async def _():
@@ -432,8 +432,6 @@ def build(ctx: Context) -> list:
     @add("cancel_schedule", "Cancel one scheduled task. Get the number from list_schedules.",
          _schema({"number": {"type": "integer"}}))
     async def _(number):
-        block = schedule.cancel(ctx.db, number)
-        ctx.notes.append(block)
-        return f"{block}\nThe app shows this to the user."
+        return ctx.tell(schedule.cancel(ctx.db, number))
 
     return tools

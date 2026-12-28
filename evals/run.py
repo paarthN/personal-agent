@@ -518,7 +518,11 @@ EMOJI = re.compile("[\u2600-\u27bf\u2b50\U0001f000-\U0001faff]")
 STYLE = ["msg me when someone replies to an email or if anyone gives me a job offer, immediately", "Remind me to take my pills at 9 tonight",
          "What do I have today?", "What does Maya want?", "Any new unread email?", "Who am I ignoring?", "My roommate is called Omar",
          "What did the new Harbor Bridge cost? Look it up online.", "Tell me about Lee Park", "Plan my day", "What can you do?",
-         "Put lunch with Sam tomorrow at noon in my calendar", "Thanks!", "Add 'call the bank' to todo.md"]
+         "Put lunch with Sam tomorrow at noon in my calendar", "Thanks!", "remind me to drink water in two mins", "What do I still have to do?", "I bought the stamps", "Add 'call the bank' to todo.md"]
+
+
+# The words of a system, not of an assistant
+ROBOT = re.compile(r"(?i)\b(to-?do|watch|task|job|memory|change|request) #?\d|reminder set|\d{4}-\d\d-\d\d|\b(unwatch|snooze|cancel|forget|drop) \d")
 
 
 async def short_replies():
@@ -527,7 +531,7 @@ async def short_replies():
         db = new_db(f"style{i}")
         todo.create(db, "buy stamps", world.NOW, "my texts")
         reply = await chat(world.make(db), ask)
-        return ask, len(reply) <= 400 and not EMOJI.search(reply) and "**" not in reply, f"{len(reply)}: {reply}"
+        return ask, len(reply) <= 400 and not EMOJI.search(reply) and not ROBOT.search(reply) and "**" not in reply, f"{len(reply)}: {reply}"
     return await asyncio.gather(*(one(i, a) for i, a in enumerate(STYLE)))
 
 

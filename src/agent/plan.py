@@ -7,7 +7,7 @@ import json
 from datetime import datetime, timedelta
 
 from agent import calendars, store, todo
-from agent.calendars import when
+from agent.calendars import clock, say, when
 from agent.store import UserError
 
 START, END = 9, 21  # hours that code can use by itself. The user can plan at other times
@@ -103,8 +103,8 @@ async def put(db, items: list[dict], now: datetime, cal=calendars) -> str:
         for row, start, minutes in new:
             db.execute("UPDATE todos SET minutes = ? WHERE id = ?", (minutes, row["id"]))
             _set(db, row["id"], start)
-    return "\n".join(["Plan:", *(todo._text(todo._get(db, r["id"])) for r, _, _ in
-                                   sorted(new, key=lambda x: (x[1] is None, x[1] or now)))])
+    return "\n".join(["Here's the plan:", *(f"{say(start, now).removeprefix('at ')}: {r['text']}" if start else f"Not planned: {r['text']}"
+                                            for r, start, _ in sorted(new, key=lambda x: (x[1] is None, x[1] or now)))])
 
 
 async def gaps(db, day: str, now: datetime, cal=calendars) -> dict:
@@ -157,7 +157,7 @@ def fire(db, now: datetime) -> None:
             db.execute("UPDATE todos SET plan_started = 1 WHERE id = ?", (r["id"],))
             store.set_setting(db, "reminded", json.dumps([r["id"]]))
             store.note(db, f"The app told the user that the planned time of to-do {r['id']} starts.")
-            store.add_out(db, f"Now, until {_end(r):%H:%M}: {r['text']}\nWhen you finish, reply: done {r['id']}")
+            store.add_out(db, f"Time to start: {r['text']}. You have until {clock(_end(r))}.")
 
 
 def _late(db, now: datetime) -> list:
@@ -174,9 +174,9 @@ async def tidy(db, now: datetime, events: list[dict] | None) -> None:
         a, b = when(r["plan_at"]), _end(r)
         hit = [e for e in events or [] if not e["all_day"] and when(e["start"]) < b and a < when(e["end"])]
         if r["id"] in late:
-            why = f"Time is up: {r['text']}\nIf you finished, reply: done {r['id']}\nIf not: "
+            why = f"Time's up for: {r['text']}. Did you finish? If not, "
         elif hit and not r["plan_started"]:
-            why = f"{hit[0]['title']} ({when(hit[0]['start']):%H:%M}) is now at the time of: {r['text']}\n"
+            why = f"{hit[0]['title']} at {clock(when(hit[0]['start']))} is now at the same time as: {r['text']}. So "
         else:
             continue
         moves = r["moves"] + 1
@@ -186,5 +186,5 @@ async def tidy(db, now: datetime, events: list[dict] | None) -> None:
             _set(db, r["id"], at, moves if at else 0)
             store.set_setting(db, "reminded", json.dumps([r["id"]]))
             store.note(db, f"The app changed the planned time of to-do {r['id']}.")
-            store.add_out(db, why + (f"I moved it to {at:%H:%M}." if at else
-                                     "it is not in the plan now. To plan it again, tell me when."))
+            store.add_out(db, why + (f"I moved it to {clock(at)}." if at else
+                                     "tell me when you want to do it."))

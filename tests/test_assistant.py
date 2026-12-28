@@ -9,7 +9,7 @@ from test_approvals import state, text
 from test_browser import needs_chrome, site  # noqa: F401
 from test_claude import ask, call, fake_claude
 
-from agent import approvals, browser, claude, mail, memory, store, todo, tools, watch
+from agent import approvals, browser, calendars, claude, mail, memory, store, todo, tools, watch
 from agent.calendars import when
 from agent.store import UserError
 
@@ -30,9 +30,9 @@ def test_reminder_repeats_until_done(db):
     assert outbox(db) == []
     for now in (at(25, 17), at(25, 17, 10), at(25, 17, 30), at(25, 18, 30)):
         todo.fire(db, now)
-    assert len(outbox(db)) == 3 and "call Mom" in outbox(db)[0]
-    assert "Reminder" not in text(db, "thanks") and "model" in text(db, "done with it")
-    assert "Done: call Mom" in text(db, "Done")
+    assert outbox(db) == ["Hey, reminder: call Mom", "Did you get to this yet? call Mom", "Still on your list: call Mom"]
+    assert "reminder" not in text(db, "thanks") and "model" in text(db, "done with it")
+    assert "that's done: call Mom" in text(db, "Done")
     todo.fire(db, at(26, 12))
     assert len(outbox(db)) == 3
     assert "model" in text(db, "done")  # no open reminder: the model answers
@@ -64,9 +64,9 @@ def test_todo_times_snooze_and_numbers(db):
     db.execute("UPDATE todos SET remind_at = ? WHERE id < 3", (f"{now - timedelta(minutes=1):%Y-%m-%dT%H:%M}",))
     todo.fire(db, now)
     assert len(outbox(db)) == 1 and "Which one?" in text(db, "done")
-    assert "I remind you" in text(db, "snooze 1 2h") and "I remind you" in text(db, "snooze 2 10 min")
+    assert "I'll remind you again" in text(db, "snooze 1 2h") and "I'll remind you again" in text(db, "snooze 2 10 min")
     assert when(db.execute("SELECT remind_at FROM todos WHERE id = 1").fetchone()[0]) > now + timedelta(minutes=118)
-    assert "Dropped" in text(db, "drop 1") and "no open to-do 1" in text(db, "done 1")
+    assert "off your list" in text(db, "drop 1") and "no open to-do 1" in text(db, "done 1")
 
 
 # --- Checks -------------------------------------------------------------------
@@ -94,15 +94,15 @@ def test_event_alerts_come_one_time_and_follow_a_move(db):
     for now in (at(28, 10), at(28, 10, 15)):
         check(db, now, [call_, dentist], travel=trip)
         watch.tick(db, now)
-    assert len(outbox(db)) == 1 and "Two events" in outbox(db)[0]
+    assert len(outbox(db)) == 1 and "two events overlap" in outbox(db)[0]
     moved = event(at(28, 12, 30), location="4th Ave")
     check(db, at(28, 10, 30), [call_, moved], travel=trip)
     for m in (44, 45, 50):
         watch.tick(db, at(28, 10, m))
-    assert "11:00: Call" in outbox(db)[-1]
+    assert "Coming up at 11 AM: Call" in outbox(db)[-1]
     watch.tick(db, at(28, 11, 50))
-    assert "Leave by 12:00 for Dentist (12:30" in outbox(db)[-1] and "20 min" in outbox(db)[-1]
-    assert not any("11:30 for Dentist" in m for m in outbox(db))
+    assert "Leave by 12 PM for Dentist (12:30 PM" in outbox(db)[-1] and "20 min" in outbox(db)[-1]
+    assert not any("11:30 AM for Dentist" in m for m in outbox(db))
     check(db, at(29, 8), [event(at(29, 9), id="e3")])
     watch.tick(db, at(29, 10))  # the Mac slept through the event
     assert not any("09:00" in m for m in outbox(db))
@@ -129,7 +129,7 @@ def test_new_mail_is_judged_one_time(db):
     assert len(seen) == 1 and seen[0][1].tools == [] and seen[0][1].allowed_tools == []
     assert "S3" not in seen[0][0] and "full text" in seen[0][0]
     alert, added = outbox(db)
-    assert "Ann needs" in alert and "S2" in alert and "Send Ann the file" in added and "drop 1" in added
+    assert "Ann needs" in alert and "S2" in alert and "Send Ann the file" in added and "You promised this" in added
     assert [r["text"] for r in todo.open_rows(db)] == ["Send Ann the file"]
 
 
@@ -310,3 +310,33 @@ def test_act_session_is_locked_down(db):
     o = claude.build_options(browser.build_tools(b), browser.SYSTEM_ACT)
     assert o.tools == [] and [t.rpartition("__")[2] for t in o.allowed_tools] == [
         "open_page", "read_page", "click", "type_text", "select_option", "go_back", "submit"]
+
+
+# --- The agent confirms changes in its own words ------------------------------
+
+def test_code_shows_a_change_only_if_the_model_does_not(db):
+    now = datetime.now().astimezone()
+
+    def turn(reply, error=None):
+        ctx, name = tools.Context(db), f"water plant {len(todo.open_rows(db))}"
+
+        async def run(prompt, options):
+            add = {t.name: t.handler for t in tools.build(ctx)}["add_todo"]
+            await add({"text": name, "remind_at": f"{now + timedelta(days=2):%Y-%m-%d}T09:00"})
+            if error:
+                raise error
+            async for m in fake_claude(result=reply)(prompt, options):
+                yield m
+        return asyncio.run(claude.answer(ctx, "x", run=run))
+    assert turn("Got it, I'll nudge you about the plant at 9.") == "Got it, I'll nudge you about the plant at 9."
+    for reply in ("Done.", "Got it!", "Snoozed."):  # it did not say what changed
+        assert turn(reply).startswith("I'll remind you ") and " at 9 AM: water plant" in turn(reply)
+    # An email or an error can cause this. The change is never hidden.
+    assert "I'll remind you " in turn("Nothing new in your mail.")
+    assert "I'll remind you " in turn("", error=RuntimeError())
+
+
+def test_times_as_a_person_says_them():
+    now = when("2026-12-25T10:00")
+    assert [calendars.say(when(t), now) for t in ("2026-12-25T13:09", "2026-12-26T09:00", "2026-12-28T00:00", "2027-01-08T17:30")] == [
+        "at 1:09 PM", "tomorrow at 9 AM", "Monday at 12 AM", "Jan 8 at 5:30 PM"]

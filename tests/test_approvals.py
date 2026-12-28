@@ -36,14 +36,14 @@ def test_only_email_needs_approval(db, monkeypatch):
     ctx = tools.Context(db)
     call(ctx, "create_file", path="a/new.txt", content="hello")
     assert files.read("a/new.txt") == "hello" and state(db, 1) == "done"
-    assert "Done" in ctx.notes[0] and "a/new.txt is created" in ctx.notes[0] and "hello" not in ctx.notes[0]
+    assert "a/new.txt is created" in ctx.receipts[0] and "hello" not in ctx.receipts[0]
     call(ctx, "propose_send", to=["ann@x.com"], subject="s", body="b")
     assert sent == [] and state(db, 2) == "pending"
     with pytest.raises(UserError):
         approvals.run_now(db, "send_mail", {}, lambda *a: ran.append(a))
     fake = tools.Context(db, execute=lambda n, kind, p: ran.append(kind) or "ok")
     call(fake, "create_event", title="A", start="2027-01-01T10:00", end="2027-01-01T11:00")
-    assert fake.notes == ["Done: ok\nA\nFri Jan 1 10:00 to 11:00"]
+    assert fake.notes == [] and "in your calendar: A, " in fake.receipts[0] and fake.receipts[0].endswith("at 10 AM to 11 AM")
     call(fake, "save_draft", to=["ann@x.com"], subject="s", body="b")
     assert ran == ["create_event", "save_draft"] and sent == []
 
@@ -71,7 +71,7 @@ def test_numbers_work_one_time_only(db):
         return "ok"
     for _ in range(3):
         approvals.propose(db, "create_file", {"path": "x", "content": ""}, now=1000)
-    assert "rejected" in approvals.decide(db, "no 1", run, now=1001)
+    assert "I won't" in approvals.decide(db, "no 1", run, now=1001)
     assert "I did nothing" in approvals.decide(db, "yes 1", run, now=1002)
     assert "Done" in approvals.decide(db, "yes 2", run, now=1000 + 86399)
     assert "is done" in approvals.decide(db, "yes 2", run, now=1000 + 86399)
@@ -97,8 +97,8 @@ def test_edit_shows_diff_keeps_backup_and_mode(db):
     path.chmod(0o755)
     ctx = tools.Context(db)
     call(ctx, "edit_file", path="t.sh", old_text="two", new_text="2")
-    assert "-two" in ctx.notes[0] and "+2" in ctx.notes[0]
-    assert "Done" in ctx.notes[0]
+    assert "-two" in ctx.receipts[0] and "+2" in ctx.receipts[0]
+    assert "Done" in ctx.receipts[0]
     assert path.read_bytes() == b"one\r\n2\nthree" and path.stat().st_mode & 0o777 == 0o755
     assert (store.home() / "backups/1-t.sh").read_bytes() == b"one\r\ntwo\nthree"
 

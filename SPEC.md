@@ -58,8 +58,8 @@ Messages.app ⇄ bridge (⇄ sender) ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Request states: `pending → executing → done | failed | unknown`. Also `expired` (24 h) and `rejected` (`no 12`).
 - Numbers are never used again. Each `yes N` works one time.
 - An equal change does not run again within 10 minutes, so a crash cannot make a second event.
-- Answers are short texts without emojis. Only the mark `🤖` stays, because the bridge needs it to know its own messages.
-- A request shows the exact change. A change that ran at once shows some lines; the log has all. For email to others: all To, Cc, Bcc, subject and full body. The executor sends the stored bytes, not new model output. 
+- Answers are short texts without emojis, in the words of a human assistant: no labels, no item numbers, no commands to type (only `yes N`). Only the mark `🤖` stays, because the bridge needs it to know its own messages.
+- A request shows the exact change. A change that ran at once is confirmed by the model in its own words. Code compares the answer with each change and adds a line if the answer does not name it, so no change is hidden; the log has all. For email to others: all To, Cc, Bcc, subject and full body. The executor sends the stored bytes, not new model output. 
 - A crash during `executing` gives `unknown`. It never runs again by itself. I check and ask again.
 - File edit: show the diff, keep a backup of the old file, fail if the file changed after the request.
 - File paths: resolve them first. Reject anything outside `~/AgentFiles`, symlinks included.

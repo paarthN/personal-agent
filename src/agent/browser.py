@@ -611,7 +611,7 @@ async def start(db, task: str, url: str = "", run: Callable = query, make_browse
             reply = str(e) if isinstance(e, UserError) else f"Error: {type(e).__name__}. The website task did not finish."
         # The reply contains page text, so it must not go in the note, which the model trusts.
         store.note(db, "A website task ended. The user has its result. Find it with search_chats.")
-        store.push(db, f"{reply}\n(Website task: {task[:60]})", "web_job", "")
+        store.push(db, f"{reply}\n(You asked for: {task[:60]})", "web_job", "")
     _job = asyncio.create_task(job())
     return "The task runs now. The app sends the result, and asks the user before each submit. Do not wait for it."
 

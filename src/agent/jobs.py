@@ -63,7 +63,7 @@ async def _job(db, n: int, task: str, sources: set[str], run: Callable) -> None:
         reply = str(e) if isinstance(e, UserError) else f"Error: {type(e).__name__}. I did not finish this job."
     finally:
         _running.pop(n, None)
-    text = "\n".join([reply, *ctx.notes, f"(Job {n}: {task[:60]})"])
+    text = "\n".join([reply, *ctx.notes, f"(You asked for: {task[:60]})"])
     db.execute("BEGIN IMMEDIATE")
     with db:
         db.execute("UPDATE jobs SET state = ? WHERE id = ?", (state, n))

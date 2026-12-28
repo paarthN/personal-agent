@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from claude_agent_sdk import query
 
 from agent import approvals, calendars, claude, mail, maps, messages, people, plan, store, todo, triggers
-from agent.calendars import when
+from agent.calendars import clock, say, when
 from agent.store import UserError
 
 EVERY = 15 * 60
@@ -64,11 +64,11 @@ async def check_events(db, now: datetime, cal=calendars, travel: Callable = maps
         trip = await asyncio.to_thread(_trip, home, mode, e["location"], travel)
         if trip:
             leave = start - timedelta(minutes=trip["minutes"]) - SPARE
-            text = (f"Leave by {leave:%H:%M} for {e['title']} ({start:%H:%M}{place}). "
-                    f"{trip['minutes']} min from home to {trip['to']}.")
+            text = (f"Leave by {clock(leave)} for {e['title']} ({clock(start)}{place}). "
+                    f"It's {trip['minutes']} min from home to {trip['to']}.")
             at = leave - SPARE
         else:
-            text, at = f"{start:%H:%M}: {e['title']}{place}", start - LEAD
+            text, at = f"Coming up at {clock(start)}: {e['title']}{place}", start - LEAD
         if e.get("guests"):
             text += await asyncio.to_thread(people.before_meeting, e["guests"], box, texts)
         plans.append((e["id"], at.isoformat(), start.isoformat(), text))
@@ -78,8 +78,8 @@ async def check_events(db, now: datetime, cal=calendars, travel: Callable = maps
             # Two calendars can hold the same event.
             if key not in known and when(b["start"]) < when(a["end"]) and a["title"] != b["title"]:
                 plans.append((key, now.isoformat(), when(a["start"]).isoformat(),
-                              f"Two events at the same time: {a['title']} ({when(a['start']):%H:%M}) "
-                              f"and {b['title']} ({when(b['start']):%H:%M})"))
+                              f"Heads up, two events overlap: {a['title']} ({clock(when(a['start']))}) "
+                              f"and {b['title']} ({clock(when(b['start']))})"))
     ids = {e["id"] for e in rows}
     db.execute("BEGIN IMMEDIATE")
     with db:
@@ -155,7 +155,7 @@ async def check_mail(db, now: datetime, box=mail, run: Callable = query) -> None
                 continue
             block = _promise(db, f, now)
             if block:
-                store.add_out(db, f"{block}\nYou wrote this in \"{m['subject']}\". To remove it: drop {_number(block)}")
+                store.add_out(db, f"You promised this in \"{m['subject']}\". {block}\nNot needed? Just say so.")
 
 
 def _mark(db, rows: list[dict]) -> None:
@@ -170,10 +170,6 @@ def _promise(db, f: dict, now: datetime, source: str = "sent email") -> str:
         except UserError:
             continue
     return ""
-
-
-def _number(block: str) -> str:
-    return re.search(r"To-do (\d+):", block)[1]
 
 
 # --- Texts --------------------------------------------------------------------
@@ -218,10 +214,10 @@ async def check_texts(db, now: datetime, texts=messages, run: Callable = query) 
         store.set_setting(db, "texts_at", newest)
         for f in found:
             if f["kind"] == "event":
-                store.add_out(db, f"You agreed: {f['text']}, {when(f['start']):%a %b %-d %H:%M}\n"
-                                  "To put it in your calendar, reply: add it to my calendar")
+                store.add_out(db, f"Sounds like you agreed to this: {f['text']}, {say(when(f['start']), now)}. Want it in your calendar?")
+                store.note(db, "The app asked the user if a plan from their texts must go in the calendar. Find it with search_chats.")
             elif block := _promise(db, f, now, "texts"):
-                store.add_out(db, f"{block}\nYou wrote this to {f['name']}. To remove it: drop {_number(block)}")
+                store.add_out(db, f"You promised this to {f['name']}. {block}\nNot needed? Just say so.")
 
 
 # --- Loops --------------------------------------------------------------------

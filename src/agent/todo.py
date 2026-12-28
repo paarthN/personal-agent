@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta
 
 from agent import approvals, store
-from agent.calendars import when
+from agent.calendars import clock, day, say, when
 from agent.store import UserError
 
 MAX_OPEN = 200
@@ -71,8 +71,15 @@ def _clean(text: str) -> str:
     return text
 
 
-def _next(row) -> str:
-    return f", reminder {when(row['remind_at']):%a %b %-d %H:%M}" if row["remind_at"] else ""
+def due_text(row, now: datetime) -> str:
+    due = row["due"]
+    return f" (due {say(when(due), now) if len(due) > 10 else day(when(due), now) or 'today'})" if due else ""
+
+
+def _saved(row, now: datetime) -> str:
+    if row["remind_at"]:
+        return f"I'll remind you {say(when(row['remind_at']), now)}: {row['text']}{due_text(row, now)}"
+    return f"It's on your list: {row['text']}{due_text(row, now)}"
 
 
 def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: str = "",
@@ -88,7 +95,7 @@ def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: 
     row = db.execute("INSERT INTO todos(text, due, remind_at, minutes) VALUES (?, ?, ?, ?) RETURNING *",
                      (text, due, remind_at, max(0, minutes))).fetchall()[0]
     store.audit("todo_created", id=row["id"], text=text, due=due, remind_at=remind_at, source=source)
-    return f"To-do {_text(row)}{_next(row)}"
+    return _saved(row, now)
 
 
 def update(db, n: int, now: datetime, **changes) -> str:
@@ -102,14 +109,14 @@ def update(db, n: int, now: datetime, **changes) -> str:
     db.execute("UPDATE todos SET text = ?, due = ?, remind_at = ?, nags = 0 WHERE id = ?", (text, due, remind_at, n))
     store.audit("todo_changed", id=n, text=text, due=due, remind_at=remind_at)
     row = _get(db, n)
-    return f"To-do {_text(row)}{_next(row)}"
+    return _saved(row, now)
 
 
 def close(db, n: int, state: str = "done") -> str:
     row = _get(db, n)
     db.execute("UPDATE todos SET state = ? WHERE id = ?", (state, n))
     store.audit("todo_closed", id=n, state=state)
-    return f"{'Done' if state == 'done' else 'Dropped'}: {row['text']}"
+    return f"{"Nice, that's done" if state == 'done' else 'Okay, off your list'}: {row['text']}"
 
 
 def show(db) -> str:
@@ -139,7 +146,7 @@ def command(db, text: str, now: datetime) -> str | None:
         row = _get(db, n)
         later = _local(now + timedelta(minutes=int(m[3]) * _UNITS[m[4]]))
         db.execute("UPDATE todos SET remind_at = ?, nags = 0, plan_at = '' WHERE id = ?", (later, n))
-        return f"I remind you {when(later):%a %H:%M}: {row['text']}"
+        return f"Okay, I'll remind you again {say(when(later), now)}: {row['text']}"
     except UserError as e:
         return str(e)
 
@@ -162,5 +169,6 @@ def fire(db, now: datetime) -> None:
         ids = [r["id"] for r in rows]
         store.set_setting(db, "reminded", json.dumps(ids))
         store.note(db, f"The app reminded the user of to-do {', '.join(map(str, ids))}.")
-        store.add_out(db, "\n".join([f"Reminder: {_text(rows[0]).partition(': ')[2]}" if one else "Reminders:", *map(_text, rows[one:]),
-                                     "Reply: done, or snooze 1h" if one else "Reply: done N, or snooze N 1h"]))
+        start = ("Hey, reminder: ", "Did you get to this yet? ", "Still on your list: ")[min(rows[0]["nags"], 2)]
+        store.add_out(db, f"{start}{rows[0]['text']}{due_text(rows[0], now)}" if one else
+                      "\n".join(["Hey, a few reminders:", *(f"{r['id']}. {r['text']}{due_text(r, now)}" for r in rows)]))

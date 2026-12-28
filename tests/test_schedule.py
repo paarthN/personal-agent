@@ -183,18 +183,17 @@ def test_schedule_tools_and_text_commands(db):
     ctx = tools.Context(db, now=at(2026, 12, 25, 10))
     for _ in range(2):  # a crash can repeat the call: there is still one task
         call(ctx, "create_schedule", task="send me my week", repeat="weekly", time="09:00", weekdays=["Monday"])
-    assert len(ctx.notes) == 1
-    assert all(x in ctx.notes[0] for x in ("1: send me my week", "Every Monday at 09:00",
-                                           "Next run: Mon Dec 28 09:00", "cancel 1"))
+    assert len(ctx.receipts) == 1
+    assert ctx.receipts == ["I'll do this every Monday at 9 AM (starting Monday): send me my week"]
     assert "send me my week" in text(db, "Tasks")
     assert "send me my week" in call(ctx, "list_schedules")["content"][0]["text"]
-    assert "is cancelled" in text(db, " Cancel  1") and "no active task 1" in text(db, "cancel 1")
+    assert "I cancelled this" in text(db, " Cancel  1") and "no active task 1" in text(db, "cancel 1")
     assert text(db, "tasks") == "No scheduled tasks." and states(db) == ["cancelled"]
     schedule.queue_due(db, at(2027, 1, 30, 9))
     assert inbox(db) == []
     add(db, "two")
     call(ctx, "cancel_schedule", number=2)
-    assert "Task 2 is cancelled" in ctx.notes[1]
+    assert "I cancelled this: two" in ctx.receipts[1]
     log = [json.loads(x)["event"] for x in (store.home() / "audit.jsonl").read_text().splitlines()]
     assert log == ["schedule_created", "schedule_cancelled"] * 2
 

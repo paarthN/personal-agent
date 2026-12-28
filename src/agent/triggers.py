@@ -61,7 +61,7 @@ def create(db, what: str, sources: list[str], once: bool, source: str, label: st
         row = db.execute("INSERT INTO watches(what, sources, once, label) VALUES (?, ?, ?, ?) RETURNING *",
                          (what, json.dumps(sources), int(once), label)).fetchall()[0]
     store.audit("watch_created", id=row["id"], what=what, sources=sources, once=once, source=source)
-    return f"Watching for {_name(row)} (stop: unwatch {row['id']})"
+    return f"I'll text you {'once ' if once else ''}about: {_name(row)}"
 
 
 def remove(db, n: int) -> str:
@@ -69,7 +69,7 @@ def remove(db, n: int) -> str:
     if not rows:
         raise UserError(f"There is no active watch {n}.")
     store.audit("watch_removed", id=n)
-    return f"Watch off: {_name(rows[0])}"
+    return f"Okay, I stopped watching for: {_name(rows[0])}"
 
 
 def show(db) -> str:

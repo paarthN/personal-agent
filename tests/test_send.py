@@ -38,7 +38,7 @@ def test_sent_text_is_equal_to_the_approved_text(db, sent):
 
 def test_all_recipients_are_shown(db):
     shown = propose(db)
-    assert all(x in shown for x in ("SEND EMAIL", "To: ann@x.com", "Cc: c@x.com", "Bcc: b@x.com"))
+    assert all(x in shown for x in ("Send this email?", "To: ann@x.com", "Cc: c@x.com", "Bcc: b@x.com"))
 
 
 def test_real_sender_is_shown(db):
@@ -69,7 +69,7 @@ def test_email_to_myself_is_sent_immediately(db, sent):
     ctx = tools.Context(db)
     call(ctx, "propose_send", to=["me"], cc=["Me@UCSD.edu"], subject="s", body=BODY)
     assert sent == [(mail.WRITE, "send", "me@gmail.com", "s", BODY, "1", "1", "0", "me@gmail.com", "Me@UCSD.edu")]
-    assert "Done" in ctx.notes[0] and BODY not in ctx.notes[0] and state(db, 1) == "done"
+    assert "Done" in ctx.receipts[0] and BODY not in ctx.receipts[0] and state(db, 1) == "done"
     assert call(ctx, "propose_send", to=["me"], cc=["Me@UCSD.edu"], subject="s", body=BODY)["is_error"]
     assert len(sent) == 1  # an equal email does not go out again
 

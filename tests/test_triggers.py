@@ -42,7 +42,7 @@ def test_a_watch_texts_me_one_time_for_each_new_mail(db):
     ctx, box, seen = tools.Context(db), Box(), []
     box.mails.append(item(subject="old"))
     call(ctx, "add_watch", what="A job offer", label="job offers", sources=["mail"], once=False)
-    assert "unwatch 1" in ctx.notes[0] and call(ctx, "add_watch", what="A job offer", label="job offers", sources=["mail"], once=False).get("is_error")
+    assert "I'll text you about: " in ctx.receipts[0] and call(ctx, "add_watch", what="A job offer", label="job offers", sources=["mail"], once=False).get("is_error")
     run(db, box, HIT, seen)  # the first time only marks the position
     run(db, box, HIT, seen)
     assert seen == [] and outbox(db) == []  # no new mail: no use of the plan

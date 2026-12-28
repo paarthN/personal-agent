@@ -5,7 +5,7 @@ from calendar import monthrange
 from datetime import date as Date
 from datetime import datetime, timedelta
 
-from agent import approvals, store
+from agent import approvals, calendars, store
 from agent.calendars import when
 from agent.store import UserError
 
@@ -81,7 +81,11 @@ def create(db, task: str, rule: dict, now: datetime, source: str) -> str:
     row = db.execute("INSERT INTO schedules(task, rule, next_run, created_on) VALUES (?, ?, ?, ?) RETURNING *",
                      (task, json.dumps(rule), first, f"{now.astimezone():%Y-%m-%d}")).fetchall()[0]
     store.audit("schedule_created", id=row["id"], task=task, rule=rule, next_run=first, source=source)
-    return f"Task {_text(row)} (stop: cancel {row['id']})"
+    repeat = {"once": "", "daily": "every day ", "weekly": f"every {', '.join(rule.get('weekdays', []))} ",
+              "monthly": f"every month on day {rule.get('day_of_month')} "}[rule["repeat"]]
+    time = calendars.clock(when(first)) if repeat else calendars.say(when(first), now)
+    start = f" (starting {calendars.day(when(first), now) or 'today'})" if repeat else ""
+    return f"I'll do this {repeat}{'at ' if repeat else ''}{time}{start}: {task}"
 
 
 def cancel(db, n: int) -> str:
@@ -90,7 +94,7 @@ def cancel(db, n: int) -> str:
     if not rows:
         raise UserError(f"There is no active task {n}.")
     store.audit("schedule_cancelled", id=n, task=rows[0]["task"])
-    return f"Task {n} is cancelled: {rows[0]['task']}"
+    return f"Okay, I cancelled this: {rows[0]['task']}"
 
 
 def show(db) -> str:

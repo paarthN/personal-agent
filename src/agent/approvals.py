@@ -9,9 +9,10 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable
+from datetime import datetime
 
 from agent import files, mail, store
-from agent.calendars import when
+from agent.calendars import clock, say, when
 from agent.osa import OsaTimeout
 from agent.store import UserError
 
@@ -142,18 +143,18 @@ def describe(kind: str, p: dict) -> str:
         return f"CHANGE EVENT\nOld: {_event_text(p['old'])}\nNew: {_event_text(p['new'])}"
     if kind == "web_submit":
         fields = "\n".join(f"- {name}: {value}" for name, value in p["fields"]) or "- (none)"
-        return (f"SUBMIT ON WEBSITE\nPage: {p['title']} ({p['url']})\nButton: {p['button']}"
+        return (f"Submit this on the website?\nPage: {p['title']} ({p['url']})\nButton: {p['button']}"
                 f"\nFields on the page:\n{fields}\nThe agent says: {p['summary']}")
     if kind == "app_change":
         from agent import apps
         return apps.shown(p)
     if kind == "send_text":
-        return (f"SEND {'WHATSAPP' if p['app'] == 'whatsapp' else 'TEXT'}\nTo: {p['name']} ({p['ident']})"
+        return (f"Send this {'on WhatsApp' if p['app'] == 'whatsapp' else 'text'}?\nTo: {p['name']} ({p['ident']})"
                 f"\n---\n{p['text']}\n---")
     attached = "".join(f"\nAttachment: {a['path']} ({a['size'] / 1000:.0f} kB)" for a in p.get("attachments", ()))
-    title = {"save_draft": "SAVE DRAFT (not sent)", "send_mail": "SEND EMAIL"}[kind]
+    title = {"save_draft": "Draft (not sent)", "send_mail": "Send this email?"}[kind]
     return (f"{title}\nFrom: {p['from']}\nTo: {', '.join(p['to'])}"
-            f"\nCc: {', '.join(p['cc']) or '-'}\nBcc: {', '.join(p['bcc']) or '-'}"
+            + "".join(f"\n{k.title()}: {', '.join(p[k])}" for k in ("cc", "bcc") if p[k]) +
             f"\nSubject: {p['subject']}{attached}\n---\n{p['body']}\n---")
 
 
@@ -165,7 +166,7 @@ def propose(db, kind: str, payload: dict, now: float | None = None) -> tuple[int
     n = db.execute("INSERT INTO requests(kind, payload, created_at) VALUES (?, ?, ?)",
                    (kind, json.dumps(payload), now or time.time())).lastrowid
     store.audit("proposed", id=n, kind=kind, payload=payload)
-    return n, f"Request {n}: {text}\nReply yes {n} or no {n}"
+    return n, f"{text}\nReply yes {n} or no {n}"
 
 
 async def ask(db, kind: str, payload: dict) -> None:
@@ -221,7 +222,7 @@ def decide(db, command: str, execute: Callable[[int, str, dict], str], now: floa
     if m[1] == "no":
         if f := waiting.pop(n, None):
             f.set_result(False)
-        return f"Request {n} is rejected."
+        return "Okay, I won't."
     return _execute(db, n, row["kind"], json.loads(row["payload"]), execute, f"Request {n}")
 
 
@@ -246,11 +247,6 @@ def _short(kind: str, text: str) -> str:
     lines = text.split("\n")[1 if kind == "edit_file" else 0:]
     if kind == "edit_file":
         lines = [x for x in lines if x[:1] in "+-" and x[:3] not in ("+++", "---")]
-    if kind == "create_event":
-        lines = [lines[0].removeprefix("NEW EVENT "), lines[1], *(x for x in lines[2:3] if x != "Place: -")]
-        # "Sat 2026-12-26 12:00 to Sat 2026-12-26 13:00" is "Sat Dec 26 12:00 to 13:00"
-        lines[1] = re.sub(r"^(\w+ [\d-]+) ([\d:]+) to \1 ", r"\1 \2 to ", lines[1])
-        lines[1] = re.sub(r"\d{4}-\d\d-\d\d", lambda m: f"{when(m[0]):%b %-d}", lines[1])
     out = "\n".join(lines[:6])[:300]
     return "\n" + out + ("\n..." if len(lines) > 6 or len("\n".join(lines[:6])) > 300 else "")
 
@@ -269,4 +265,9 @@ def run_now(db, kind: str, payload: dict, execute: Callable[[int, str, dict], st
                    (kind, data, now)).lastrowid
     store.audit("direct", id=n, kind=kind, payload=payload)
     result = _execute(db, n, kind, payload, execute, f"Change {n}")
+    if kind == "create_event" and result.startswith("Done"):
+        a, b, today = when(payload["start"]), when(payload["end"]), datetime.now().astimezone()
+        end = clock(b) if a.date() == b.date() else say(b, today)
+        place = f", {payload['location']}" if payload["location"] else ""
+        return result, f"It's in your calendar: {payload['title']}, {say(a, today)} to {end}{place}"
     return result, f"{result}{_short(kind, text)}"

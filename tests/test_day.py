@@ -47,7 +47,7 @@ def test_plan_uses_only_free_time(db):
     out = json.loads(call(ctx, "free_time", date="2026-12-28")["content"][0]["text"])
     assert [f[11:25] for f in out["free"]] == ["10:05 to 12:00", "14:30 to 23:00"] and len(out["planned_to_dos"]) == 2
     call(ctx, "plan_todos", items=[{"number": 2, "start": ""}])
-    assert planned(db) == {1: "12-28T12:00"} and "Plan" in ctx.notes[0]
+    assert planned(db) == {1: "12-28T12:00"} and "the plan" in ctx.receipts[0]
 
 
 def test_blocks_start_move_and_leave_the_plan(db):
@@ -58,17 +58,17 @@ def test_blocks_start_move_and_leave_the_plan(db):
     watch.tick(db, at(28, 11))
     watch.tick(db, at(28, 11, 5))
     watch.tick(db, at(28, 11, 40))  # no repeat of the reminder while it is in the plan
-    assert len(outbox(db)) == 2 and "Now, until 12:00: essay" in outbox(db)[1]
+    assert len(outbox(db)) == 2 and "Time to start: essay. You have until 12 PM." in outbox(db)[1]
     call_ = event(at(28, 12, 15), title="Call")
     check = lambda t, *e: asyncio.run(watch.check_plan(db, t, cal(*e)))  # noqa: E731
     check(at(28, 11, 45), call_)
     assert len(outbox(db)) == 2
     check(at(28, 12), call_)
-    assert "Time is up" in outbox(db)[2] and planned(db) == {1: "12-28T13:25"}
+    assert "Did you finish? If not, I moved it to 1:25 PM." in outbox(db)[2] and planned(db) == {1: "12-28T13:25"}
     check(at(28, 12, 10), call_, event(at(28, 14), title="Dentist", id="e2"))
-    assert "Dentist (14:00)" in outbox(db)[3] and planned(db) == {1: "12-28T15:10"}
+    assert "Dentist at 2 PM is now" in outbox(db)[3] and planned(db) == {1: "12-28T15:10"}
     check(at(28, 16, 10))
-    assert "not in the plan" in outbox(db)[4] and planned(db) == {} and not plan._late(db, at(28, 16, 10))
+    assert "tell me when you want" in outbox(db)[4] and planned(db) == {} and not plan._late(db, at(28, 16, 10))
     # Without a calendar a late block must leave the plan, or each tick would try again.
     put(db, at(28, 16), (1, "2026-12-28T17:00", 30))
 
@@ -77,7 +77,7 @@ def test_blocks_start_move_and_leave_the_plan(db):
     asyncio.run(watch.check_plan(db, at(28, 18), SimpleNamespace(events=broken)))
     assert planned(db) == {}
     put(db, at(28, 18), (1, "2026-12-28T19:00", 30))
-    assert "Done: essay" in text(db, "done 1") and not plan._blocks(db, at(28, 18))
+    assert "that's done: essay" in text(db, "done 1") and not plan._blocks(db, at(28, 18))
 
 
 def test_the_brief_plans_near_todos(db):

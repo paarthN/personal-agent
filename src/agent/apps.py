@@ -107,4 +107,4 @@ async def use(db, task: str, change: bool = False, make_client: Callable = Claud
 def shown(p: dict) -> str:
     """The exact input, for the request."""
     rows = "\n".join(f"- {k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in p["input"].items())
-    return f"CHANGE IN {p['app'].upper()}: {p['tool']}\n{rows or '- (no input)'}"
+    return f"Make this change in {p['app']}? ({p['tool']})\n{rows or '- (no input)'}"

@@ -95,6 +95,20 @@ def when(text: str) -> datetime:
         raise UserError("Write dates as YYYY-MM-DDTHH:MM.")
 
 
+def clock(t: datetime) -> str:
+    return f"{t:%-I:%M %p}".replace(":00 ", " ")
+
+
+def day(t: datetime, now: datetime) -> str:
+    """The day as a person says it. Empty: today."""
+    days = (t.date() - now.astimezone().date()).days
+    return "" if days == 0 else "tomorrow" if days == 1 else f"{t:%A}" if 1 < days < 7 else f"{t:%b %-d}"
+
+
+def say(t: datetime, now: datetime) -> str:
+    return f"{day(t, now)} at {clock(t)}".strip()
+
+
 def events(start: str, end: str) -> list[dict]:
     a, b = when(start), when(end)
     if not a < b <= a + timedelta(days=366):

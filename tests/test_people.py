@@ -144,7 +144,7 @@ def test_my_promises_and_plans_in_texts(phone, db):
     check(json.dumps(items))
     check(json.dumps(items))
     assert len(seen) == 2 and len(outbox(db)) == 2 and seen[1][0].count('"new": true') == 1
-    assert "You wrote this to Ann Lee" in outbox(db)[0] and "add it to my calendar" in outbox(db)[1]
+    assert "You promised this to Ann Lee" in outbox(db)[0] and "Want it in your calendar?" in outbox(db)[1]
 
 
 def test_person_card_and_guest_brief(phone, db):
@@ -220,7 +220,7 @@ def test_apps_read_at_once_and_change_only_after_yes(db, monkeypatch):
             approvals.decide(db, a, tools.Context(db).execute)
         await work
     asyncio.run(job(["yes 1", "no 2"]))
-    assert Apps.allowed == [f"{other}read_doc", doc] and "CHANGE IN GOOGLE DOCS: update_doc\n- text: Hi" in outbox(db)[0]
+    assert Apps.allowed == [f"{other}read_doc", doc] and "Make this change in Google Docs? (update_doc)\n- text: Hi" in outbox(db)[0]
     monkeypatch.setattr(Apps, "calls", [(doc, {"text": "a\u202eb"})])  # I must see all that I approve
     asyncio.run(job([]))
     assert Apps.allowed == [] and len(outbox(db)) == 2
