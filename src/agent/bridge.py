@@ -118,7 +118,7 @@ def _connect(user: str) -> socket.socket:
 
 
 def deliver(me: str, text: str) -> None:
-    """Send from the agent's account. If that Mac user is signed out, use the chat with myself."""
+    """Send from the agent's account. If it surely did not send, use the chat with myself."""
     if contact := agent_contact():
         try:
             conn = _connect(contact[1])
@@ -131,9 +131,11 @@ def deliver(me: str, text: str) -> None:
                     answer = json.loads(conn.makefile().readline() or "{}")
             except (OSError, ValueError) as e:  # it can be sent, so do not send it again
                 raise store.UserError(f"The sender did not confirm: {e}")
-            if not answer.get("ok"):
+            if answer.get("ok"):
+                return
+            if not answer.get("refused"):
                 raise store.UserError(answer.get("error", "The sender gave no answer."))
-            return
+            store.audit("bridge_sender_refused", error=answer["error"])  # macOS did not permit it: nothing was sent
     osascript(SEND, me, outgoing(text))
 
 

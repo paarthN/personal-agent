@@ -58,7 +58,7 @@ def handle(conn, to, allowed, send=send):
         send(to, json.loads(data)["text"])
         reply = {"ok": True}
     except Exception as e:  # one bad text must not stop the sender
-        reply = {"error": "%s: %s" % (type(e).__name__, e)}
+        reply = {"error": "%s: %s" % (type(e).__name__, e), "refused": "(-1743)" in str(e)}  # refused: nothing was sent
         print(reply["error"], flush=True)
     try:
         conn.sendall(json.dumps(reply).encode() + b"\n")
@@ -100,8 +100,10 @@ def install(to):
     plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     plist.parent.mkdir(parents=True, exist_ok=True)
     log = str(Path.home() / "Library/Logs/personal-agent-sender.log")
+    # /usr/bin/python3 is the same file as /usr/bin/git and others, and macOS mixes up their permissions.
+    python = os.path.realpath(sys.executable)
     plist.write_bytes(plistlib.dumps({
-        "Label": LABEL, "ProgramArguments": ["/usr/bin/python3", os.path.abspath(__file__), "serve"],
+        "Label": LABEL, "ProgramArguments": [python, os.path.abspath(__file__), "serve"],
         "RunAtLoad": True, "KeepAlive": True, "StandardOutPath": log, "StandardErrorPath": log}))
     domain = "gui/%d" % os.getuid()
     subprocess.run(["launchctl", "bootout", domain + "/" + LABEL], capture_output=True)

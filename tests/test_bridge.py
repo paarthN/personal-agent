@@ -315,6 +315,9 @@ def test_self_chat_is_used_only_if_nothing_was_sent(sent, sender, monkeypatch):
     sender.problem = RuntimeError("Messages is slow")
     with pytest.raises(store.UserError, match="slow"):
         bridge.deliver(ME, "one")
+    sender.problem = RuntimeError("Not authorized to send Apple events to Messages. (-1743)")
+    bridge.deliver(ME, "refused")
+    assert sent.pop() == (ME, "🤖 refused") and sender.sent.pop()
     sender.allowed.clear()  # the sender refuses another Mac user
     with pytest.raises(store.UserError):
         bridge.deliver(ME, "two")

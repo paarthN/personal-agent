@@ -36,7 +36,7 @@ Messages.app ⇄ bridge (⇄ sender) ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Python 3.12 with `uv`. Standard library first (`sqlite3`).
 
 ## 4. Chat bridge
-- Two modes. With `~/.agent/agent_handle`, the agent has its own Apple account: the bridge reads my texts to that address in **my** `chat.db`, and `launchd/sender.py` sends the replies. The socket peers check the Mac user id of each other. If the sender is off, replies go to my self-chat; after an unclear error, nothing is sent again. Without the file, I text myself.
+- Two modes. With `~/.agent/agent_handle`, the agent has its own Apple account: the bridge reads my texts to that address in **my** `chat.db`, and `launchd/sender.py` sends the replies. The socket peers check the Mac user id of each other. If the sender is off, or macOS refuses it, replies go to my self-chat; after an unclear error, nothing is sent again. Without the file, I text myself.
 - One chat only: the agent's address, or my own handle. All other rows are never read (the SQL query filters them).
 - A self-chat can store two rows for one text. Phase 7 measures this, then picks one row by a fixed rule.
 - In the self-chat, each reply starts with `🤖`. The bridge also stores what it sent. It ignores both.
