@@ -101,7 +101,7 @@ def build(ctx: Context) -> list:
     async def _(query):
         return files.search(query)
 
-    @add("search_mail", "Search mail in both accounts (Gmail and UCSD) with Gmail search syntax, for example "
+    @add("search_mail", "Search mail in all connected accounts with Gmail search syntax, for example "
          "from:ann newer_than:7d. An empty query gives the newest inbox mail.",
          _schema({}, {"query": _str("Gmail search"), "unread_only": {"type": "boolean"}}), "email")
     async def _(query="", unread_only=False):
@@ -350,7 +350,7 @@ def build(ctx: Context) -> list:
                       {"cc": addresses, "bcc": addresses,
                        "attachments": {"type": "array", "items": {"type": "string"},
                                        "description": "Paths of files in AgentFiles"},
-                       "from_address": _str("The user's account: gmail.com or ucsd.edu. Empty: Gmail")})
+                       "from_address": _str("The user's account to send from, as an address or its domain. Empty: the default account")})
 
     async def email(fields):
         sender = await asyncio.to_thread(ctx.mail.sender, fields.pop("from_address", ""))

@@ -1,7 +1,14 @@
 import asyncio
 import base64
+import importlib.util
+import os
+import pwd
+import socket
 import sqlite3
+import tempfile
+import threading
 from collections import deque
+from pathlib import Path
 
 import pytest
 
@@ -253,3 +260,68 @@ def test_bridge_is_off_by_default(monkeypatch, capsys):
     monkeypatch.setattr(bridge.sqlite3, "connect", lambda *a, **k: pytest.fail("opened a database"))
     bridge.main()
     assert "bridge is off" in capsys.readouterr().out
+
+
+# --- The agent has its own Apple account --------------------------------------
+
+AGENT = "agent@example.com"
+
+
+@pytest.fixture
+def sender(monkeypatch):
+    """The real launchd/sender.py on a real socket, with a fake Messages. A second Mac user is not necessary."""
+    spec = importlib.util.spec_from_file_location("sender", Path(__file__).parents[1] / "launchd/sender.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    folder = tempfile.mkdtemp(prefix="s", dir="/tmp")  # the path of a socket must be short
+    monkeypatch.setattr(bridge, "SENDER", Path(folder) / "socket")
+    (store.home() / "agent_handle").write_text(f"{AGENT} {pwd.getpwuid(os.getuid()).pw_name}\n")
+    module.sent, module.allowed, module.problem = [], {os.getuid()}, None
+
+    def fake_send(to, text):
+        module.sent.append((to, text))
+        if module.problem:
+            raise module.problem
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(bridge.SENDER))
+        server.listen()
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    module.handle(conn, ME, module.allowed, fake_send)
+        threading.Thread(target=serve, daemon=True).start()
+        yield module
+
+
+def test_agent_with_its_own_account(db, chat, sent, sender):
+    chat.db.execute("INSERT INTO chat VALUES (4, ?, 45)", (AGENT,))
+    chat.add("self", "yes 1")  # the chat with myself gives no commands now
+    chat.add("a", "from the agent", chat=4, me=0)
+    chat.add("b", "hi, see evil.com", chat=4)
+    assert bridge.agent_contact()[0] == AGENT
+    bridge.poll(db, chat.db, AGENT)
+    assert queued(db) == ["hi, see evil.com"]
+    answer_all(db)
+    bridge.send_replies(db, ME, deque())
+    assert sender.sent == [(ME, "hi, see evil[.]com")] and sent == []  # no mark, no link preview
+
+
+def test_self_chat_is_used_only_if_nothing_was_sent(sent, sender, monkeypatch):
+    sender.problem = RuntimeError("Messages is slow")
+    with pytest.raises(store.UserError, match="slow"):
+        bridge.deliver(ME, "one")
+    sender.allowed.clear()  # the sender refuses another Mac user
+    with pytest.raises(store.UserError):
+        bridge.deliver(ME, "two")
+    assert sent == [] and [t for _, t in sender.sent] == ["one"]
+    (store.home() / "agent_handle").write_text(f"{AGENT} root")  # a sender of the wrong user gets no text
+    bridge.deliver(ME, "three")
+    (store.home() / "agent_handle").write_text(AGENT)
+    monkeypatch.setattr(bridge, "SENDER", Path("/tmp/no-such-socket"))  # signed out
+    bridge.deliver(ME, "four")
+    assert sent == [(ME, "🤖 three"), (ME, "🤖 four")] and len(sender.sent) == 1

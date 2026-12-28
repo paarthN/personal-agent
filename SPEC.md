@@ -3,11 +3,11 @@
 Date: 2026-12-25. Status: in build.
 
 ## 1. Goal
-I text myself. An agent on my Mac answers. It works with files, calendar, email, a daily brief and memory.
+I text the agent as a contact, or text myself. An agent on my Mac answers. It works with files, calendar, email, a daily brief and memory.
 
 ## 2. Fixed rules
 - Python, Claude Agent SDK, Claude plan sign-in. No API key. No paid services.
-- The agent reads only my self-chat.
+- Commands come only from one chat: mine with the agent. Only texts that my own Apple account sent count.
 - No shell tool. No delete action.
 - Email to other people needs approval (`yes 12`). It goes without approval only if each To, Cc and Bcc address is exactly one of my own accounts; code checks this. Files, events, drafts and memory (§6) change without approval. Every change is logged and shown to me.
 - The chat bridge and the agent are separate processes.
@@ -17,12 +17,13 @@ Anthropic [says](https://code.claude.com/docs/en/legal-and-compliance) that deve
 
 ## 3. Design
 ```
-Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
+Messages.app ⇄ bridge (⇄ sender) ⇄ queue (SQLite) ⇄ core ⇄ Claude
                                            └─ executor → files, Mail, Calendar
 ```
 | Part | Job | Can |
 |---|---|---|
-| bridge | Read self-chat from `chat.db`, copy its files to `AgentFiles/inbox`, send replies | Read Messages DB, send to my own handle only |
+| sender (optional) | Send from the agent's own Apple account. Runs in a second Mac user | Text my own handle only. Accepts texts from my Mac user only |
+| bridge | Read my chat with the agent from `chat.db`, copy its files to `AgentFiles/inbox`, send replies | Read Messages DB, send to my own handle only |
 | core | Approvals, brief schedule, Claude session | No Messages DB access |
 | model | Read and propose | Only our custom tools |
 | executor | Plain code. Runs a change | The only part that changes things |
@@ -35,9 +36,10 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Python 3.12 with `uv`. Standard library first (`sqlite3`).
 
 ## 4. Chat bridge
-- One hard-coded chat: my own handle. All other rows are never read (the SQL query filters them).
+- Two modes. With `~/.agent/agent_handle`, the agent has its own Apple account: the bridge reads my texts to that address in **my** `chat.db`, and `launchd/sender.py` sends the replies. The socket peers check the Mac user id of each other. If the sender is off, replies go to my self-chat; after an unclear error, nothing is sent again. Without the file, I text myself.
+- One chat only: the agent's address, or my own handle. All other rows are never read (the SQL query filters them).
 - A self-chat can store two rows for one text. Phase 7 measures this, then picks one row by a fixed rule.
-- Each reply starts with `🤖`. The bridge also stores what it sent. It ignores both.
+- In the self-chat, each reply starts with `🤖`. The bridge also stores what it sent. It ignores both.
 - Dedupe by message `guid`. Save the last `ROWID` after the message is in the queue.
 - First start: begin at the newest row. After sleep or restart: process the backlog.
 - Text can be in `attributedBody`, not `text`. Decode both.
@@ -49,9 +51,9 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 | Area | Read | Change (only email to others needs approval) |
 |---|---|---|
 | Files, `~/AgentFiles` only | list, read, search | create, edit |
-| Calendar (Gmail + UCSD) | events | create, edit; invite guests by email (needs approval) |
+| Calendar | events | create, edit; invite guests by email (needs approval) |
 | Web | research one question; read-and-click task on a public site | book, order, send a form (each submit needs approval) |
-| Mail (Gmail + UCSD). Read: Gmail connectors. Send: Mail.app | search, read | save draft, send |
+| Mail. Read: Gmail connectors. Send: Mail.app | search, read | save draft, send |
 
 - Request states: `pending → executing → done | failed | unknown`. Also `expired` (24 h) and `rejected` (`no 12`).
 - Numbers are never used again. Each `yes N` works one time.
@@ -73,7 +75,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Background jobs (`jobs.py`): 3 at a time, 1 hour each, in their own session with the same tools and approvals. A job cannot start jobs, schedules or website tasks that act. A restart ends a job and tells me. In the chat, one web tool gets 90 s, then the model must use a job.
 - During a slow answer, code still handles commands. `stop` goes before all other texts and ends the answer. Other texts wait, because they need the same chat session.
 - Awake (`awake.py`): `caffeinate` stops the idle sleep while the core runs, on battery only from 25%. It cannot stop the sleep of a closed lid.
-- Chats with other people (`messages.py`): iMessage, SMS and WhatsApp, read from the databases of the Mac apps. Sign-in codes are hidden from the model. A text goes out only after `yes N`; code then looks for it in the database, because the apps do not report errors. The agent cannot text my own handle, because that would be a command. No sending to WhatsApp groups.
+- Chats with other people (`messages.py`): iMessage, SMS and WhatsApp, read from the databases of the Mac apps. Sign-in codes are hidden from the model. A text goes out only after `yes N`; code then looks for it in the database, because the apps do not report errors. The agent cannot text my own handle or its own, because that would be a command. No sending to WhatsApp groups.
 - New texts: every 15 minutes, only chats where I wrote something. A promise becomes a to-do. An agreed plan gives a message that offers a calendar event.
 - Watches (`triggers.py`, `newmail.py`): "text me when ...", for mail and texts, 30 at most. Code reads the data of Mail.app and Messages each 10 s, and asks Mail to fetch each 60 s. Only a new message starts a small session without tools, which compares it with the watches. Code finds if a mail is a reply to me. Messages come at any hour. A failure keeps the position, so nothing is missed. Mail that is older than 2 days when it arrives, and spam, are ignored.
 - Apps (`apps.py`): a separate session with the claude.ai connectors. A hook permits tools that the connector marks as read only. In a background job, each other call waits for `yes N` with its exact input. In the chat it is refused. Gmail is not in this session.
@@ -107,7 +109,7 @@ Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file content
 | Planted false memory | Source tag, note on save, `forget` | **High.** It can change later answers and proposals for a long time |
 | Old or repeated approval | 24 h expiry, single use, numbers not reused | None known |
 | Reply loop | `🤖` mark, sent store, guid dedupe, rate limit | Low |
-| Another person sends a command | Only the self-chat is read | Someone who has my unlocked phone or Apple ID |
+| Another person sends a command | Only my own texts in one chat are read | Someone who has my unlocked phone or Apple ID |
 | Email tells the agent to make a scheduled task | Prompt rule, injection eval, note with the exact text and `cancel N`, 30 maximum | **Medium.** Code does not block it. It repeats until I cancel it |
 | Attachment contains instructions or attacks a converter | Marked untrusted; limits on size, pages and time; code-made file names | A bug in PDFKit, ImageIO or textutil runs as my user |
 | Files collect in `AgentFiles/inbox` | None: there is no delete action | I must clean it |
@@ -124,7 +126,7 @@ Trust: my texts, my Mac. **Do not trust:** email, calendar invites, file content
 | Path escape | Resolved path check | Low |
 | Bridge has broad disk access | Separate process, small code, no model in it | macOS may grant access to the whole Python runtime; check in Phase 7 |
 | Token or logs stolen | Keychain token, mode 700, FileVault on | Malware that runs as my user |
-| Private data goes to Anthropic | Read only what is needed; turn off model training in privacy settings | UCSD text goes too. I must not put restricted data there |
+| Private data goes to Anthropic | Read only what is needed; turn off model training in privacy settings | University or work mail goes too. I must not put restricted data there |
 
 ## 9. Acceptance tests
 | ID | Pass condition |
@@ -177,6 +179,6 @@ Details are in `docs/PLAN.md`. A hook (`.claude/hooks/gate.py`) blocks a "done" 
 Commands from other people or group chats, delete, shell, typing passwords or card numbers on websites.
 
 ## 13. Open checks
-- Phase 7: Which self-chat row to use. Which process needs Full Disk Access.
+- Does the sender work while its Mac user is in the background? `sender.py test` checks it.
 - Phase 2: Does the SDK work with the plan token and `setting_sources=[]` on this Mac.
 - Phase 3: Calendar uses EventKit through `osascript`, because AppleScript does not expand repeated events. Check that macOS gives it access under `launchd`.

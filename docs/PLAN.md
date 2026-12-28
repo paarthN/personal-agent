@@ -1,5 +1,7 @@
 # Personal agent: build plan
 
+This is the first plan, from before the code. `SPEC.md` tells how the agent works now.
+
 ## Context
 `SPEC.md` tells what the agent must do, but not the detailed build steps. The repo has no code. You want a plan with tests for each phase, and a hook that stops a "done" claim when tests fail.
 
@@ -48,8 +50,6 @@ Tests: `test_green_passes`, `test_red_blocks_stop`, `test_second_stop_warns_user
 Also in this phase: add `.claude/.gate-green` to `.gitignore`, and update SPEC §9 and §11 to this phase order.
 
 ## Phase 1: queue and terminal chat (echo)
-The code for Phases 0 and 1 is written and passes 13 tests. Copy it from `/private/tmp/claude-501/s/193330448439/scratchpad/proto/`. If that folder is gone, write it again from this section.
-
 `store.py`:
 - Tables: `inbox(id, channel, guid UNIQUE, text, state, created_at)`, `outbox(id, channel, reply_to UNIQUE, text, state, created_at)`, `settings(key, value)`.
 - `home()` makes the state folder with mode 700. `open_db(path=None)`.
@@ -118,7 +118,7 @@ Tests: A2–A6 with a fake database, both text formats, URLs broken, rate limit,
 
 ## Limits on "no questions"
 I will not do these for you. They do not block the build:
-- Grant macOS permissions or add the UCSD account to Mail.app.
+- Grant macOS permissions or add the second account to Mail.app.
 - Send real email, change real calendar events, or read your real Messages database.
 - Load `launchd` jobs or push to GitHub.
 

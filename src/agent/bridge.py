@@ -1,13 +1,19 @@
-"""iMessage channel. It reads one chat only: my own handle. There is no model here.
+"""iMessage channel. It reads one chat only: mine with the agent. There is no model here.
 It copies the files of that chat into AgentFiles/inbox.
 
 It is off until ~/.agent/imessage_handle contains my phone number or Apple ID.
+If the agent has its own Apple account, ~/.agent/agent_handle contains its address and the name of the
+Mac user where launchd/sender.py runs: `agent@example.com agent`. If not, I text myself.
 """
 import hashlib
+import json
 import os
+import pwd
 import re
 import shutil
+import socket
 import sqlite3
+import struct
 import time
 from collections import deque
 from pathlib import Path
@@ -21,6 +27,7 @@ MAX_PER_MINUTE = 10
 CHAT_DB = Path.home() / "Library/Messages/chat.db"
 ATTACHMENTS = Path.home() / "Library/Messages/Attachments"
 MAX_WAIT = 120  # seconds for a file to download from iCloud. Later texts wait too, to keep the order
+SENDER = Path("/Users/Shared/personal-agent-sender/socket")
 HOLE = "\ufffc"  # Messages puts this character where an attachment is
 
 # is_from_me = 1 keeps one row of the two rows that a self-chat can have. It also makes sure
@@ -85,6 +92,51 @@ def outgoing(text: str) -> str:
     return break_urls(f"{MARK} {text}")
 
 
+def agent_contact() -> tuple[str, str] | None:
+    """(address, Mac user) of the agent's own Apple account, or None."""
+    path = store.home() / "agent_handle"
+    words = path.read_text().split() if path.exists() else []
+    return (words[0], words[1] if len(words) > 1 else "agent") if words else None
+
+
+def _connect(user: str) -> socket.socket:
+    """Connect to launchd/sender.py. An OSError here means that nothing was sent."""
+    conn = socket.socket(socket.AF_UNIX)
+    try:
+        conn.settimeout(70)
+        conn.connect(str(SENDER))
+        # Another Mac user must not get my texts. macOS gives the user id: SOL_LOCAL, LOCAL_PEERCRED.
+        if struct.unpack_from("=II", conn.getsockopt(0, 1, 76))[1] != pwd.getpwnam(user).pw_uid:
+            raise PermissionError("the sender runs as an unexpected Mac user")
+        return conn
+    except KeyError:
+        conn.close()
+        raise FileNotFoundError(f"there is no Mac user {user}")
+    except OSError:
+        conn.close()
+        raise
+
+
+def deliver(me: str, text: str) -> None:
+    """Send from the agent's account. If that Mac user is signed out, use the chat with myself."""
+    if contact := agent_contact():
+        try:
+            conn = _connect(contact[1])
+        except OSError as e:
+            store.audit("bridge_sender_off", error=str(e))
+        else:
+            try:
+                with conn:
+                    conn.sendall(json.dumps({"text": break_urls(text)}).encode() + b"\n")
+                    answer = json.loads(conn.makefile().readline() or "{}")
+            except (OSError, ValueError) as e:  # it can be sent, so do not send it again
+                raise store.UserError(f"The sender did not confirm: {e}")
+            if not answer.get("ok"):
+                raise store.UserError(answer.get("error", "The sender gave no answer."))
+            return
+    osascript(SEND, me, outgoing(text))
+
+
 def _source(row) -> Path | None:
     """The file, or None if it is not here yet. State 5: Messages has the full file."""
     if not row["filename"]:
@@ -136,7 +188,7 @@ def _complete(rows: list, holes: int) -> bool:
 
 
 def poll(db, chat, handle: str, waiting: dict[str, float] | None = None, now: float | None = None) -> None:
-    """Put new texts from my self-chat in the queue. `waiting` keeps the time when a wait started."""
+    """Put my new texts to `handle` in the queue. `waiting` keeps the time when a wait started."""
     waiting = {} if waiting is None else waiting
     now = time.monotonic() if now is None else now  # this clock stops while the Mac sleeps
     last = store.get_setting(db, "imessage_row")
@@ -188,7 +240,7 @@ def send_replies(db, handle: str, times: deque, now: float | None = None) -> Non
         if reply is None:
             return
         times.append(now)
-        osascript(SEND, handle, outgoing(reply["text"]))
+        deliver(handle, reply["text"])
         store.mark_sent(db, reply["id"])
 
 
@@ -206,7 +258,8 @@ def main() -> None:
         raise SystemExit("I cannot read Messages. Give this Python Full Disk Access in System Settings.")
     db, times, waiting = store.open_db(), deque(), {}
     while True:
-        poll(db, chat, handle, waiting)
+        contact = agent_contact()
+        poll(db, chat, contact[0] if contact else handle, waiting)
         try:
             send_replies(db, handle, times)
         except store.UserError as e:  # the reply stays 'sending': it is lost, never sent twice

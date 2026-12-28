@@ -117,6 +117,11 @@ def test_text_is_sent_only_after_yes_and_is_checked(phone, db, monkeypatch):
     # My own chat would give the agent a command.
     for to in (ME, f"imessage:{ME}", "whatsapp:1@g.us", "sms:5", "nobody", "imessage:chat404"):
         assert call(ctx, "propose_text", to=to, text="stop").get("is_error"), to
+    (store.home() / "agent_handle").write_text("+15550199 agent")  # its own account: the same danger
+    for to in (ME, "+15550199", "imessage:+15550199"):
+        assert call(ctx, "propose_text", to=to, text="stop").get("is_error"), to
+    phone.add(4, "to the agent", me=1)
+    assert "to the agent" not in str(messages.recent(0))
     assert call(ctx, "propose_text", to=ANN, text="a\u202eb").get("is_error") and OsaTimeout
 
 
@@ -235,6 +240,9 @@ def test_only_a_job_can_change_apps(db):
 def test_canvas_reads_with_the_token_only(db, monkeypatch):
     assert "Access Token" in call(tools.Context(db), "canvas", what="grades")["content"][0]["text"]
     (store.home() / "canvas_token").write_text("secret\n")
+    with pytest.raises(UserError, match="canvas_host"):
+        canvas.grades()
+    (store.home() / "canvas_host").write_text("canvas.example.edu\n")
     rows, seen = [
         {"plannable_type": "assignment", "context_name": "CSE 120", "plannable": {"title": "PA3", "due_at": "2026-12-30T20:00:00Z"},
          "submissions": {"submitted": False}},
@@ -247,7 +255,7 @@ def test_canvas_reads_with_the_token_only(db, monkeypatch):
         return io.BytesIO(json.dumps(rows).encode())
     monkeypatch.setattr(canvas.urllib.request, "urlopen", opened)
     assert [(a["title"], a["submitted"]) for a in canvas.assignments(NOW)] == [("Q1", True), ("PA3", False)]
-    assert seen[0].full_url.startswith("https://canvas.ucsd.edu/api/v1/") and seen[0].get_method() == "GET"
+    assert seen[0].full_url.startswith("https://canvas.example.edu/api/v1/") and seen[0].get_method() == "GET"
     assert "secret" not in seen[0].full_url and not seen[0].headers  # a redirect does not get the token
     ctx = tools.Context(db, now=NOW, calendars=SimpleNamespace(events=lambda a, b: []), mail=SimpleNamespace(search=lambda *a: []))
     out = asyncio.run(brief.compose(ctx, NOW, fake_claude()))

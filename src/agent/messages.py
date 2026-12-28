@@ -96,9 +96,10 @@ def names() -> dict[str, str]:
     return _names[1]
 
 
-def _own() -> str:
-    path = store.home() / "imessage_handle"
-    return path.read_text().strip() if path.exists() else ""
+def _own() -> set[str]:
+    """The keys of my address and the agent's address. A text to one of them could be a command."""
+    path, contact = store.home() / "imessage_handle", bridge.agent_contact()
+    return {key(h) for h in (path.read_text().strip() if path.exists() else "", contact[0] if contact else "") if h}
 
 
 def _rows(path: Path, sql: str, *args) -> list[sqlite3.Row]:
@@ -116,12 +117,12 @@ def _hide_code(text: str) -> str:
 
 def _imessage(since: float) -> list[dict]:
     rows = _rows(bridge.CHAT_DB, IMESSAGE, int((since - EPOCH) * 1e9))
-    who, members, own = names(), defaultdict(list), key(_own())
+    who, members, own = names(), defaultdict(list), _own()
     for m in _rows(bridge.CHAT_DB, MEMBERS):
         members[m["chat"]].append(who.get(key(m["id"]), m["id"]))
     out = []
     for r in rows:
-        if own and not r["is_group"] and key(r["ident"]) == own:
+        if not r["is_group"] and key(r["ident"]) in own:
             continue  # this is the chat with the agent
         text = bridge.decode(r["text"], r["body"]).replace(bridge.HOLE, "").strip()
         if r["files"]:
@@ -238,7 +239,7 @@ def target(to: str) -> dict:
     elif "@" not in ident:
         digits = re.sub(r"\D", "", ident)
         ident = f"+1{digits}" if len(digits) == 10 and not ident.startswith("+") else f"+{digits}"
-    if _own() and key(ident) == key(_own()):
+    if key(ident) in _own():
         raise UserError("This is the user's own chat with the agent. Just answer there.")
     if app == "whatsapp" and not re.fullmatch(r"\+?\d+(@s\.whatsapp\.net)?", ident):
         raise UserError("I can read this WhatsApp chat, but I can send only to one person with a phone number.")

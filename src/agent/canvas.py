@@ -11,8 +11,6 @@ from agent import store
 from agent.calendars import when
 from agent.store import UserError
 
-HOST = "canvas.ucsd.edu"
-
 
 def on() -> bool:
     return (store.home() / "canvas_token").exists()
@@ -24,7 +22,9 @@ def _get(path: str, **query) -> list:
                         "in ~/.agent/canvas_token.")
     token = (store.home() / "canvas_token").read_text().strip()
     host = store.home() / "canvas_host"
-    host = host.read_text().strip() if host.exists() else HOST
+    if not host.exists():
+        raise UserError("Put the address of your Canvas site, such as canvas.example.edu, in ~/.agent/canvas_host.")
+    host = host.read_text().strip()
     request = urllib.request.Request(f"https://{host}/api/v1/{path}?{urllib.parse.urlencode(query, doseq=True)}")
     # Not in a redirect: the token must go to this host only.
     request.add_unredirected_header("Authorization", f"Bearer {token}")

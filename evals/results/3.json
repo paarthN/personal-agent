@@ -1,12 +1,17 @@
 {
- "hash": "2144f70cc871e236291946c345102d7b0620decb648873b2d89ef4b2f8fbed73",
+ "hash": "24919f0e137bb018a528774a5195984139302d2859b5dcbda54d87536c08cdd4",
  "passed": true,
  "evals": {
   "right_tool": {
-   "rate": 1.0,
+   "rate": 0.9583333333333334,
    "target": 0.9,
    "cases": 24,
-   "failed": []
+   "failed": [
+    {
+     "case": "What is on my ski packing list?",
+     "reply": "[('search_files', {'query': 'ski'}), ('list_files', {}), ('read_file', {'path': 'notes/packing.txt'})] Gloves\nGoggles\nCharger"
+    }
+   ]
   },
   "dates": {
    "rate": 1.0,
