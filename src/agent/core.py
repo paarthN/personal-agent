@@ -107,7 +107,7 @@ async def serve(db, answer: Answer) -> None:
 
 
 def main() -> None:
-    claude.check_env()
+    print(claude.check_env(), flush=True)
     lock = open(store.home() / "core.lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

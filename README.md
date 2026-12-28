@@ -65,6 +65,6 @@ Whatever it reads goes to Claude, and that includes texts other people sent you.
 
 Files, calendar events and drafts change without asking first. It tells you about each change and keeps backups of files, but a cleverly written email could still talk it into a bad edit. The [threat model](SPEC.md#8-threat-model) covers this and the other risks I know about.
 
-It's built for one person on their own Claude plan. Anthropic's docs tell developers to use API keys with the Agent SDK, and [SPEC.md](SPEC.md#sign-in-risk) explains the risk in doing it this way.
+It's built for one person. You can run it on your own API key, which is what Anthropic asks for with the Agent SDK, but then it can't read Gmail, because that goes through the connectors in a Claude account. With your own Claude Code sign-in everything works, though Anthropic doesn't clearly allow it for this. [SPEC.md](SPEC.md#sign-in-risk) has the details.
 
 [MIT license](LICENSE)

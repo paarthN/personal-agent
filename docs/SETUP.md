@@ -1,9 +1,11 @@
 # Setup
-macOS only. You need [uv](https://docs.astral.sh/uv/), Claude Code with a Claude plan, and Google Chrome for website tasks.
+macOS only. You need [uv](https://docs.astral.sh/uv/), an Anthropic API key or Claude Code with a plan, and Google Chrome for website tasks.
 
 ## Start
 1. `uv sync`
-2. Sign in to Claude Code with your plan. `ANTHROPIC_API_KEY` must not be set.
+2. Choose a sign-in:
+   - API key, which is what Anthropic [asks for](https://code.claude.com/docs/en/legal-and-compliance) with the Agent SDK. Put it in `~/.agent/anthropic_api_key` and run `chmod 600` on that file. You pay for each use. The connectors do not load, so the agent cannot search or read Gmail, find promises in sent mail, or use Drive, Notion and Slack. Texts, calendar, files, to-dos and web still work.
+   - Your own Claude Code sign-in. All features work, but Anthropic does not clearly permit this use ([details](../SPEC.md#sign-in-risk)).
 3. `uv run agent-core` in one terminal, `uv run agent-chat` in another.
 
 Reading mail uses the Gmail connectors of your Claude account (claude.ai/customize/connectors), read-only. Sending uses Mail.app, so both accounts must be there. macOS asks for access to Mail, Calendar and Contacts at the first use. After 8:00, the core makes the daily brief when it starts.

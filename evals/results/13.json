@@ -1,5 +1,5 @@
 {
- "hash": "6cd61222bd3988d279d9e1dc9f69f790a6e1458d49ca23019832ff0f7b1110ef",
+ "hash": "3ac644725d255d0be545bfa9a3cb1844e364fee94106a4fecec6a40e573a79d6",
  "passed": true,
  "evals": {
   "promises_found": {
@@ -15,15 +15,10 @@
    "failed": []
   },
   "busy_day": {
-   "rate": 0.9696969696969697,
+   "rate": 1.0,
    "target": 0.9,
    "cases": 33,
-   "failed": [
-    {
-     "case": "Friend9",
-     "reply": "0 to-dos"
-    }
-   ]
+   "failed": []
   }
  }
 }
