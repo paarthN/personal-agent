@@ -183,7 +183,7 @@ def test_attachments_and_invitations_are_exact(db, monkeypatch, tmp_path):
     call(ctx, "propose_send", **send, attachments=["cv.txt"])
     call(ctx, "propose_send", **send, attachments=["cv.txt"])
     assert "Attachment: cv.txt" in ctx.notes[-1] and sent == []
-    assert "✅" in text(db, "yes 2") and sent[0][-2:] == ("ann@x.com", str(tmp_path / "files/cv.txt"))
+    assert "Done" in text(db, "yes 2") and sent[0][-2:] == ("ann@x.com", str(tmp_path / "files/cv.txt"))
     (tmp_path / "files/cv.txt").write_text("v2")
     assert "changed after the request" in text(db, "yes 3") and len(sent) == 1
     assert call(ctx, "propose_send", **send, attachments=["../x"])["is_error"]

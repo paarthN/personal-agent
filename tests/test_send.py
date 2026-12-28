@@ -30,7 +30,7 @@ def propose(db, **more):
 def test_sent_text_is_equal_to_the_approved_text(db, sent):
     shown = propose(db)
     assert BODY in shown and sent == []
-    assert "✅" in text(db, "yes 1")
+    assert "Done" in text(db, "yes 1")
     assert sent == [(mail.WRITE, "send", "me@gmail.com", "Hé", BODY, "1", "1", "1", "ann@x.com", "c@x.com", "b@x.com")]
     text(db, "yes 1")
     assert len(sent) == 1
@@ -69,7 +69,7 @@ def test_email_to_myself_is_sent_immediately(db, sent):
     ctx = tools.Context(db)
     call(ctx, "propose_send", to=["me"], cc=["Me@UCSD.edu"], subject="s", body=BODY)
     assert sent == [(mail.WRITE, "send", "me@gmail.com", "s", BODY, "1", "1", "0", "me@gmail.com", "Me@UCSD.edu")]
-    assert "✅" in ctx.notes[0] and BODY in ctx.notes[0] and state(db, 1) == "done"
+    assert "Done" in ctx.notes[0] and BODY not in ctx.notes[0] and state(db, 1) == "done"
     assert call(ctx, "propose_send", to=["me"], cc=["Me@UCSD.edu"], subject="s", body=BODY)["is_error"]
     assert len(sent) == 1  # an equal email does not go out again
 

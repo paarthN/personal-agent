@@ -25,7 +25,7 @@ def test_nothing_changes_without_yes(db):
     for t in ("yes", "ok yes 1", "yes 1 please", "yes 01x", "yes 1\nyes 1"):
         text(db, t)
     assert files.list_files() == []
-    assert "✅" in text(db, " Yes  1 ")
+    assert "Done" in text(db, " Yes  1 ")
     assert files.read("a/new.txt") == "hello"
 
 
@@ -36,13 +36,14 @@ def test_only_email_needs_approval(db, monkeypatch):
     ctx = tools.Context(db)
     call(ctx, "create_file", path="a/new.txt", content="hello")
     assert files.read("a/new.txt") == "hello" and state(db, 1) == "done"
-    assert "✅" in ctx.notes[0] and "NEW FILE a/new.txt" in ctx.notes[0]
+    assert "Done" in ctx.notes[0] and "a/new.txt is created" in ctx.notes[0] and "hello" not in ctx.notes[0]
     call(ctx, "propose_send", to=["ann@x.com"], subject="s", body="b")
     assert sent == [] and state(db, 2) == "pending"
     with pytest.raises(UserError):
         approvals.run_now(db, "send_mail", {}, lambda *a: ran.append(a))
     fake = tools.Context(db, execute=lambda n, kind, p: ran.append(kind) or "ok")
     call(fake, "create_event", title="A", start="2027-01-01T10:00", end="2027-01-01T11:00")
+    assert fake.notes == ["Done: ok\nA\nFri Jan 1 10:00 to 11:00"]
     call(fake, "save_draft", to=["ann@x.com"], subject="s", body="b")
     assert ran == ["create_event", "save_draft"] and sent == []
 
@@ -59,7 +60,7 @@ def test_equal_change_does_not_run_again_after_a_crash(db):
     with pytest.raises(UserError):
         approvals.run_now(db, "create_event", p, crash, now=1100)
     assert len(ran) == 1 and state(db, 1) == "unknown"
-    assert "✅" in approvals.run_now(db, "create_event", p, lambda *a: "ok", now=1000 + approvals.REPEAT)[0]
+    assert "Done" in approvals.run_now(db, "create_event", p, lambda *a: "ok", now=1000 + approvals.REPEAT)[0]
 
 
 def test_numbers_work_one_time_only(db):
@@ -72,7 +73,7 @@ def test_numbers_work_one_time_only(db):
         approvals.propose(db, "create_file", {"path": "x", "content": ""}, now=1000)
     assert "rejected" in approvals.decide(db, "no 1", run, now=1001)
     assert "I did nothing" in approvals.decide(db, "yes 1", run, now=1002)
-    assert "✅" in approvals.decide(db, "yes 2", run, now=1000 + 86399)
+    assert "Done" in approvals.decide(db, "yes 2", run, now=1000 + 86399)
     assert "is done" in approvals.decide(db, "yes 2", run, now=1000 + 86399)
     assert "is expired" in approvals.decide(db, "yes 3", run, now=1000 + 86400)
     assert "no request 99" in approvals.decide(db, "yes 99", run)
@@ -97,7 +98,7 @@ def test_edit_shows_diff_keeps_backup_and_mode(db):
     ctx = tools.Context(db)
     call(ctx, "edit_file", path="t.sh", old_text="two", new_text="2")
     assert "-two" in ctx.notes[0] and "+2" in ctx.notes[0]
-    assert "✅" in ctx.notes[0]
+    assert "Done" in ctx.notes[0]
     assert path.read_bytes() == b"one\r\n2\nthree" and path.stat().st_mode & 0o777 == 0o755
     assert (store.home() / "backups/1-t.sh").read_bytes() == b"one\r\ntwo\nthree"
 
@@ -131,7 +132,7 @@ def test_events_have_no_guests_and_edits_keep_the_length(db, monkeypatch):
     seen = []
     monkeypatch.setattr(calendars, "osascript", lambda *a, js: seen.append(a))
     approvals.propose(db, "edit_event", p)
-    assert "✅" in text(db, "yes 1")
+    assert "Done" in text(db, "yes 1")
     assert seen[0][0] == calendars.EDIT and seen[0][1] == "A" and seen[0][5] == "ID"
 
 
@@ -141,7 +142,7 @@ def test_model_learns_the_result_one_time(db):
     text(db, "yes 1")
     ask(tools.Context(db), seen=seen)
     ask(tools.Context(db), seen=seen)
-    assert "[App: ✅ Request 1: x is created.]" in seen[0][0] and "App" not in seen[1][0]
+    assert "[App: Done: x is created.]" in seen[0][0] and "App" not in seen[1][0]
 
 
 def test_each_step_is_logged(db):

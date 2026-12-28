@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 from claude_agent_sdk import query
 
-from agent import approvals, calendars, claude, mail, maps, messages, people, plan, store, todo
+from agent import approvals, calendars, claude, mail, maps, messages, people, plan, store, todo, triggers
 from agent.calendars import when
 from agent.store import UserError
 
@@ -64,11 +64,11 @@ async def check_events(db, now: datetime, cal=calendars, travel: Callable = maps
         trip = await asyncio.to_thread(_trip, home, mode, e["location"], travel)
         if trip:
             leave = start - timedelta(minutes=trip["minutes"]) - SPARE
-            text = (f"🚗 Leave by {leave:%H:%M} for {e['title']} ({start:%H:%M}{place}). "
+            text = (f"Leave by {leave:%H:%M} for {e['title']} ({start:%H:%M}{place}). "
                     f"{trip['minutes']} min from home to {trip['to']}.")
             at = leave - SPARE
         else:
-            text, at = f"📅 {start:%H:%M}: {e['title']}{place}", start - LEAD
+            text, at = f"{start:%H:%M}: {e['title']}{place}", start - LEAD
         if e.get("guests"):
             text += await asyncio.to_thread(people.before_meeting, e["guests"], box, texts)
         plans.append((e["id"], at.isoformat(), start.isoformat(), text))
@@ -78,7 +78,7 @@ async def check_events(db, now: datetime, cal=calendars, travel: Callable = maps
             # Two calendars can hold the same event.
             if key not in known and when(b["start"]) < when(a["end"]) and a["title"] != b["title"]:
                 plans.append((key, now.isoformat(), when(a["start"]).isoformat(),
-                              f"⚠️ Two events at the same time: {a['title']} ({when(a['start']):%H:%M}) "
+                              f"Two events at the same time: {a['title']} ({when(a['start']):%H:%M}) "
                               f"and {b['title']} ({when(b['start']):%H:%M})"))
     ids = {e["id"] for e in rows}
     db.execute("BEGIN IMMEDIATE")
@@ -148,8 +148,10 @@ async def check_mail(db, now: datetime, box=mail, run: Callable = query) -> None
         store.set_setting(db, "watch_started", "1")
         for f in found:
             m = f["mail"]
+            if f["kind"] == "alert" and triggers.hit_key(m["from"], m["subject"]) in known:
+                continue  # a watch told me already
             if f["kind"] == "alert":
-                store.add_out(db, f"📬 {f['text']}\nFrom: {m['from']}\nSubject: {m['subject']}")
+                store.add_out(db, f"{f['text']}\nFrom: {m['from']}\nSubject: {m['subject']}")
                 continue
             block = _promise(db, f, now)
             if block:
@@ -216,7 +218,7 @@ async def check_texts(db, now: datetime, texts=messages, run: Callable = query) 
         store.set_setting(db, "texts_at", newest)
         for f in found:
             if f["kind"] == "event":
-                store.add_out(db, f"📅 You agreed: {f['text']}, {when(f['start']):%a %Y-%m-%d %H:%M}\n"
+                store.add_out(db, f"You agreed: {f['text']}, {when(f['start']):%a %b %-d %H:%M}\n"
                                   "To put it in your calendar, reply: add it to my calendar")
             elif block := _promise(db, f, now, "texts"):
                 store.add_out(db, f"{block}\nYou wrote this to {f['name']}. To remove it: drop {_number(block)}")
@@ -257,7 +259,7 @@ async def check(db, now: datetime, box=mail, cal=calendars, travel: Callable = m
             store.audit("check_failed", source=name, detail=detail)
             fails = int(store.get_setting(db, key, "0")) + 1
             if fails == MAX_FAILS:
-                store.push(db, f"⚠️ I cannot check your {name} now: {detail}", key, str(fails))
+                store.push(db, f"I cannot check your {name} now: {detail}", key, str(fails))
             else:
                 store.set_setting(db, key, str(fails))
 

@@ -48,8 +48,8 @@ def _times(due: str, remind_at: str, now: datetime) -> tuple[str, str]:
 
 def _text(row) -> str:
     due = row["due"]
-    due = f" (due {when(due):{'%a %Y-%m-%d %H:%M' if len(due) > 10 else '%a %Y-%m-%d'}})" if due else ""
-    plan = f" (planned {when(row['plan_at']):%a %Y-%m-%d %H:%M}, {row['minutes'] or MINUTES} min)" if row["plan_at"] else ""
+    due = f" (due {when(due):{'%a %b %-d %H:%M' if len(due) > 10 else '%a %b %-d'}})" if due else ""
+    plan = f" (planned {when(row['plan_at']):%a %b %-d %H:%M}, {row['minutes'] or MINUTES} min)" if row["plan_at"] else ""
     return f"{row['id']}: {row['text']}{due}{plan}"
 
 
@@ -72,7 +72,7 @@ def _clean(text: str) -> str:
 
 
 def _next(row) -> str:
-    return f"\nI remind you: {when(row['remind_at']):%a %Y-%m-%d %H:%M}" if row["remind_at"] else ""
+    return f", reminder {when(row['remind_at']):%a %b %-d %H:%M}" if row["remind_at"] else ""
 
 
 def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: str = "",
@@ -88,7 +88,7 @@ def create(db, text: str, now: datetime, source: str, due: str = "", remind_at: 
     row = db.execute("INSERT INTO todos(text, due, remind_at, minutes) VALUES (?, ?, ?, ?) RETURNING *",
                      (text, due, remind_at, max(0, minutes))).fetchall()[0]
     store.audit("todo_created", id=row["id"], text=text, due=due, remind_at=remind_at, source=source)
-    return f"☑️ To-do {_text(row)}{_next(row)}"
+    return f"To-do {_text(row)}{_next(row)}"
 
 
 def update(db, n: int, now: datetime, **changes) -> str:
@@ -102,14 +102,14 @@ def update(db, n: int, now: datetime, **changes) -> str:
     db.execute("UPDATE todos SET text = ?, due = ?, remind_at = ?, nags = 0 WHERE id = ?", (text, due, remind_at, n))
     store.audit("todo_changed", id=n, text=text, due=due, remind_at=remind_at)
     row = _get(db, n)
-    return f"☑️ To-do {_text(row)}{_next(row)}"
+    return f"To-do {_text(row)}{_next(row)}"
 
 
 def close(db, n: int, state: str = "done") -> str:
     row = _get(db, n)
     db.execute("UPDATE todos SET state = ? WHERE id = ?", (state, n))
     store.audit("todo_closed", id=n, state=state)
-    return f"{'✅ Done' if state == 'done' else '🗑 Dropped'}: {row['text']}"
+    return f"{'Done' if state == 'done' else 'Dropped'}: {row['text']}"
 
 
 def show(db) -> str:
@@ -139,7 +139,7 @@ def command(db, text: str, now: datetime) -> str | None:
         row = _get(db, n)
         later = _local(now + timedelta(minutes=int(m[3]) * _UNITS[m[4]]))
         db.execute("UPDATE todos SET remind_at = ?, nags = 0, plan_at = '' WHERE id = ?", (later, n))
-        return f"💤 I remind you {when(later):%a %H:%M}: {row['text']}"
+        return f"I remind you {when(later):%a %H:%M}: {row['text']}"
     except UserError as e:
         return str(e)
 
@@ -162,5 +162,5 @@ def fire(db, now: datetime) -> None:
         ids = [r["id"] for r in rows]
         store.set_setting(db, "reminded", json.dumps(ids))
         store.note(db, f"The app reminded the user of to-do {', '.join(map(str, ids))}.")
-        store.add_out(db, "\n".join(["⏰ Reminder", *map(_text, rows),
+        store.add_out(db, "\n".join([f"Reminder: {_text(rows[0]).partition(': ')[2]}" if one else "Reminders:", *map(_text, rows[one:]),
                                      "Reply: done, or snooze 1h" if one else "Reply: done N, or snooze N 1h"]))

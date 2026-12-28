@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from agent import (approvals, awake, brief, browser, claude, executor, jobs, memory, plan, schedule, store, todo,
-                   watch)
+                   triggers, watch)
 
 Answer = Callable[[str], Awaitable[str]]
 
@@ -37,6 +37,9 @@ def by_code(db, command: str) -> str | None:
         store.note(db, "The user changed the to-do list with a text command.")
         return reply
     if (reply := jobs.command(db, command)) is not None:
+        return reply
+    if (reply := triggers.command(db, command)) is not None:
+        store.note(db, "The user used a text command for the watches.")
         return reply
     return plan.command(db, command, datetime.now().astimezone())
 
@@ -100,7 +103,7 @@ async def run(db, answer: Answer) -> None:
 
 
 async def serve(db, answer: Answer) -> None:
-    await asyncio.gather(run(db, answer), watch.loop(db), awake.loop(db))
+    await asyncio.gather(run(db, answer), watch.loop(db), triggers.loop(db), awake.loop(db))
 
 
 def main() -> None:

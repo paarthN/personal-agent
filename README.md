@@ -19,6 +19,7 @@ Reading mail uses the Gmail connectors of your Claude account (claude.ai/customi
 | `todos` | List open to-dos |
 | `done`, `done 3`, `drop 3` | Close a to-do. No number: the one of the newest reminder |
 | `snooze 1h`, `snooze 3 2d` | Remind me later (m, h, d) |
+| `watches`, `unwatch 3` | List watches, stop watch 3 |
 | `plan` | Events and planned to-dos of today |
 | `jobs`, `stop 3` | List background jobs, stop job 3 |
 | `stop`, `start` | Pause, continue. `stop` also ends the answer, jobs and website task that run now |
@@ -31,6 +32,9 @@ Reading mail uses the Gmail connectors of your Claude account (claude.ai/customi
 - **WhatsApp**: install WhatsApp from the App Store on this Mac and sign in. To send, WhatsApp comes to the front and the agent presses Return, so the screen must be unlocked, and macOS must permit Accessibility for this Python.
 - **Google Drive, Docs, Sheets, Notion, Slack and others**: connect them at claude.ai/customize/connectors. The agent reads them at once. Each change runs in a background job and waits for `yes N`.
 - **Canvas**: in Canvas, make a token (Account > Settings > New Access Token) and put it in `~/.agent/canvas_token`. For another university, put its host in `~/.agent/canvas_host`.
+
+## Watches
+Say it roughly: "msg me if anyone gives me a job offer". The agent looks for new mail and texts each 10 seconds and texts you at any hour. Mail.app must have both accounts, and the agent opens it again if you quit it. The spam folder is not read.
 
 ## Sleep
 The core keeps this Mac awake, on battery only from 25% charge. The display still goes dark. **A closed lid still means sleep**, and then reminders come at the next wake.

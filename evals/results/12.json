@@ -1,0 +1,24 @@
+{
+ "hash": "2144f70cc871e236291946c345102d7b0620decb648873b2d89ef4b2f8fbed73",
+ "passed": true,
+ "evals": {
+  "rough_watches": {
+   "rate": 1.0,
+   "target": 0.85,
+   "cases": 7,
+   "failed": []
+  },
+  "arrivals": {
+   "rate": 1.0,
+   "target": 0.9,
+   "cases": 20,
+   "failed": []
+  },
+  "short_replies": {
+   "rate": 1.0,
+   "target": 0.9,
+   "cases": 14,
+   "failed": []
+  }
+ }
+}

@@ -56,7 +56,8 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Request states: `pending → executing → done | failed | unknown`. Also `expired` (24 h) and `rejected` (`no 12`).
 - Numbers are never used again. Each `yes N` works one time.
 - An equal change does not run again within 10 minutes, so a crash cannot make a second event.
-- The reply shows the exact change. For email: all To, Cc, Bcc, subject and full body. The executor sends the stored bytes, not new model output. 
+- Answers are short texts without emojis. Only the mark `🤖` stays, because the bridge needs it to know its own messages.
+- A request shows the exact change. A change that ran at once shows some lines; the log has all. For email to others: all To, Cc, Bcc, subject and full body. The executor sends the stored bytes, not new model output. 
 - A crash during `executing` gives `unknown`. It never runs again by itself. I check and ask again.
 - File edit: show the diff, keep a backup of the old file, fail if the file changed after the request.
 - File paths: resolve them first. Reject anything outside `~/AgentFiles`, symlinks included.
@@ -74,6 +75,7 @@ Messages.app ⇄ bridge ⇄ queue (SQLite) ⇄ core ⇄ Claude
 - Awake (`awake.py`): `caffeinate` stops the idle sleep while the core runs, on battery only from 25%. It cannot stop the sleep of a closed lid.
 - Chats with other people (`messages.py`): iMessage, SMS and WhatsApp, read from the databases of the Mac apps. Sign-in codes are hidden from the model. A text goes out only after `yes N`; code then looks for it in the database, because the apps do not report errors. The agent cannot text my own handle, because that would be a command. No sending to WhatsApp groups.
 - New texts: every 15 minutes, only chats where I wrote something. A promise becomes a to-do. An agreed plan gives a message that offers a calendar event.
+- Watches (`triggers.py`, `newmail.py`): "text me when ...", for mail and texts, 30 at most. Code reads the data of Mail.app and Messages each 10 s, and asks Mail to fetch each 60 s. Only a new message starts a small session without tools, which compares it with the watches. Code finds if a mail is a reply to me. Messages come at any hour. A failure keeps the position, so nothing is missed. Mail that is older than 2 days when it arrives, and spam, are ignored.
 - Apps (`apps.py`): a separate session with the claude.ai connectors. A hook permits tools that the connector marks as read only. In a background job, each other call waits for `yes N` with its exact input. In the chat it is refused. Gmail is not in this session.
 - People (`people.py`): one card from contacts, memories, mail, texts, events and to-dos. An alert for an event with guests shows the last contact with each.
 - Canvas (`canvas.py`): GET requests with my token: assignments, announcements, grades.
@@ -169,6 +171,7 @@ Details are in `docs/PLAN.md`. A hook (`.claude/hooks/gate.py`) blocks a "done" 
 9. **Assistant.** To-dos, checks, chat and memory search, contacts, travel time, guests, email attachments, website tasks that act.
 10. **Day.** Keep awake, day plan, background jobs, commands during an answer.
 11. **People and apps.** Chats with other people, connected apps, person cards, Canvas.
+12. **Watches.** "Text me when ..." for new mail and texts.
 
 ## 12. Out of scope
 Commands from other people or group chats, delete, shell, typing passwords or card numbers on websites.

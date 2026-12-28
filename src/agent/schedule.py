@@ -61,7 +61,7 @@ def _text(row) -> str:
     repeat = {"once": "One time", "daily": "Every day", "weekly": f"Every {', '.join(rule.get('weekdays', []))}",
               "monthly": f"Every month on day {rule.get('day_of_month')} (or the last day of a shorter month)",
               }[rule["repeat"]]
-    return f"{row['id']}: {row['task']}\n{repeat} at {rule['time']}. Next run: {when(row['next_run']):%a %Y-%m-%d %H:%M}"
+    return f"{row['id']}: {row['task']}\n{repeat} at {rule['time']}. Next run: {when(row['next_run']):%a %b %-d %H:%M}"
 
 
 def create(db, task: str, rule: dict, now: datetime, source: str) -> str:
@@ -81,7 +81,7 @@ def create(db, task: str, rule: dict, now: datetime, source: str) -> str:
     row = db.execute("INSERT INTO schedules(task, rule, next_run, created_on) VALUES (?, ?, ?, ?) RETURNING *",
                      (task, json.dumps(rule), first, f"{now.astimezone():%Y-%m-%d}")).fetchall()[0]
     store.audit("schedule_created", id=row["id"], task=task, rule=rule, next_run=first, source=source)
-    return f"⏰ New task {_text(row)}\nTo cancel it: cancel {row['id']}"
+    return f"Task {_text(row)} (stop: cancel {row['id']})"
 
 
 def cancel(db, n: int) -> str:
@@ -90,7 +90,7 @@ def cancel(db, n: int) -> str:
     if not rows:
         raise UserError(f"There is no active task {n}.")
     store.audit("schedule_cancelled", id=n, task=rows[0]["task"])
-    return f"⏰ Task {n} is cancelled. It will not run again: {rows[0]['task']}"
+    return f"Task {n} is cancelled: {rows[0]['task']}"
 
 
 def show(db) -> str:

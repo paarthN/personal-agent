@@ -1,5 +1,5 @@
 {
-  "done": 11,
+  "done": 12,
   "required": {
     "0": [
       "test_green_passes",
@@ -160,6 +160,12 @@
       "test_apps_read_at_once_and_change_only_after_yes",
       "test_only_a_job_can_change_apps",
       "test_canvas_reads_with_the_token_only"
+    ],
+    "12": [
+      "test_a_watch_texts_me_one_time_for_each_new_mail",
+      "test_once_removed_and_wrong_answers",
+      "test_new_texts_come_with_the_question_before",
+      "test_new_mail_is_read_from_the_mail_app"
     ]
   },
   "evals": [
@@ -170,6 +176,7 @@
     6,
     9,
     10,
-    11
+    11,
+    12
   ]
 }

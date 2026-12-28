@@ -125,7 +125,7 @@ def test_late_wake_runs_a_task_one_time(db, monkeypatch):
     out = run_core(db, monkeypatch, (2026, 12, 30, 11))  # restart
     assert out == ["ran: [Scheduled task 1, set by the user on 2026-12-25, due 2026-12-26T09:00] send me my week",
                    "ran: [Scheduled task 2, set by the user on 2026-12-25, due 2026-12-26T17:00] call Mom"]
-    assert states(db) == ["active", "done"] and "2026-12-31 09:00" in schedule.show(db)
+    assert states(db) == ["active", "done"] and "Dec 31 09:00" in schedule.show(db)
     assert {r["channel"] for r in db.execute("SELECT channel FROM outbox")} == {"imessage"}
 
 
@@ -185,7 +185,7 @@ def test_schedule_tools_and_text_commands(db):
         call(ctx, "create_schedule", task="send me my week", repeat="weekly", time="09:00", weekdays=["Monday"])
     assert len(ctx.notes) == 1
     assert all(x in ctx.notes[0] for x in ("1: send me my week", "Every Monday at 09:00",
-                                           "Next run: Mon 2026-12-28 09:00", "cancel 1"))
+                                           "Next run: Mon Dec 28 09:00", "cancel 1"))
     assert "send me my week" in text(db, "Tasks")
     assert "send me my week" in call(ctx, "list_schedules")["content"][0]["text"]
     assert "is cancelled" in text(db, " Cancel  1") and "no active task 1" in text(db, "cancel 1")
@@ -215,4 +215,4 @@ def test_scheduled_email_gives_one_short_line(db, monkeypatch):
     monkeypatch.setattr(mail, "_senders", lambda: ("me@gmail.com",))
     ctx = tools.Context(db, execute=lambda *a: "The email is sent to me@gmail.com.", scheduled=True)
     call(ctx, "propose_send", to=["me"], subject="Week", body="long text")
-    assert ctx.notes == ["✅ Change 1: The email is sent to me@gmail.com."]
+    assert ctx.notes == ["Done: The email is sent to me@gmail.com."]

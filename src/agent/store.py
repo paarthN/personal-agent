@@ -46,6 +46,12 @@ CREATE TABLE IF NOT EXISTS jobs(
   task TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'running',        -- running, done, failed, stopped
   created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS watches(             -- "text me when ..."
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  what TEXT NOT NULL,
+  sources TEXT NOT NULL,                        -- JSON list: mail, texts
+  once INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'active');        -- active, done, removed
 CREATE TABLE IF NOT EXISTS alerts(              -- one for each near event
   key TEXT PRIMARY KEY, at TEXT NOT NULL, start TEXT NOT NULL, text TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'new');           -- new, sent
@@ -54,6 +60,7 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 # Columns that an older database does not have.
+WATCH = {"label": "TEXT NOT NULL DEFAULT ''"}          # short name that I see
 PLAN = {"minutes": "INTEGER NOT NULL DEFAULT 0",       # estimate; 0: not known
         "plan_at": "TEXT NOT NULL DEFAULT ''",         # start of the block in the day plan, local time
         "plan_started": "INTEGER NOT NULL DEFAULT 0",  # 1: I got the text at the start
@@ -75,8 +82,9 @@ def open_db(path: Path | None = None) -> sqlite3.Connection:
         fcntl.flock(lock, fcntl.LOCK_EX)
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
-        for name in PLAN.keys() - {r["name"] for r in db.execute("PRAGMA table_info(todos)")}:
-            db.execute(f"ALTER TABLE todos ADD COLUMN {name} {PLAN[name]}")
+        for table, columns in (("todos", PLAN), ("watches", WATCH)):
+            for name in columns.keys() - {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {columns[name]}")
     return db
 
 

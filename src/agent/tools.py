@@ -11,7 +11,7 @@ from typing import Any
 from claude_agent_sdk import tool
 
 from agent import (approvals, attachments, calendars, canvas, contacts, executor, files, invite, mail, maps, memory, messages,
-                   people, plan, schedule, store, todo)
+                   people, plan, schedule, store, todo, triggers)
 
 SERVER = "agent"
 CHAT_LIMIT = 90  # seconds for one web tool in the chat. Longer work must not block the next text
@@ -236,7 +236,7 @@ def build(ctx: Context) -> list:
     async def _(address, mode="drive"):
         store.set_setting(ctx.db, "home", approvals._clean("address", address.strip(), one_line=True))
         store.set_setting(ctx.db, "travel_mode", mode)
-        ctx.notes.append(f"🏠 Home: {address.strip()} ({mode})")
+        ctx.notes.append(f"Home: {address.strip()} ({mode})")
         return "Saved. The app shows this to the user."
 
     due = _str("Deadline in local time: YYYY-MM-DDTHH:MM, or YYYY-MM-DD if the user gives no time")
@@ -301,8 +301,8 @@ def build(ctx: Context) -> list:
         source = ctx.source()
         n = memory.save(text, source, kind)
         if replaces and memory.forget(replaces):
-            ctx.notes.append(f"📝 Memory {replaces} is replaced.")
-        ctx.notes.append(f"📝 Memory {n} saved (source: {source}): {text.strip()}\nTo remove it: forget {n}")
+            ctx.notes.append(f"Memory {replaces} is replaced.")
+        ctx.notes.append(f"Saved: {text.strip()}{'' if source == 'my texts' else f' (source: {source})'} (undo: forget {n})")
         return f"Saved as memory {n}."
 
     def change(kind, payload):
@@ -380,9 +380,32 @@ def build(ctx: Context) -> list:
         fields["attachments"] = [invite.write(event, checked["from"], checked["to"])]
         payload = await email(fields)
         made = change("create_event", event)
-        if not made.startswith("✅"):
+        if not made.startswith("Done"):
             return f"{made}\nNo invitation is ready."
         return f"{made}\n{propose('send_mail', payload)}"
+
+    @add("add_watch", "Text the user immediately, day or night, when a certain email or text message arrives. It works until "
+         "it is removed.",
+         _schema({"what": _str("What must arrive, complete and clear for a reader who does not see this chat: who, what counts, "
+                               "and what does not count"),
+                  "label": _str("Name for the user, 2 to 6 words, for example: replies to your emails"),
+                  "sources": {"type": "array", "items": {"type": "string", "enum": list(triggers.SOURCES)},
+                              "description": "Both, if the user does not say where"},
+                  "once": {"type": "boolean", "description": "true only for one awaited thing, such as one answer from one person"}}))
+    async def _(what, label, sources, once):
+        block = triggers.create(ctx.db, what, sources, once, ctx.source(), label)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
+
+    @add("list_watches", "List the active watches with their numbers.", _schema({}))
+    async def _():
+        return triggers.show(ctx.db)
+
+    @add("remove_watch", "Stop one watch.", _schema({"number": {"type": "integer"}}))
+    async def _(number):
+        block = triggers.remove(ctx.db, number)
+        ctx.notes.append(block)
+        return f"{block}\nThe app shows this to the user."
 
     @add("create_schedule", "Do a task later: one time, or again and again. At that time you get the task as a text. "
          "Only these repeats are possible.",

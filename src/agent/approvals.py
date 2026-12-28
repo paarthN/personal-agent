@@ -165,7 +165,7 @@ def propose(db, kind: str, payload: dict, now: float | None = None) -> tuple[int
     n = db.execute("INSERT INTO requests(kind, payload, created_at) VALUES (?, ?, ?)",
                    (kind, json.dumps(payload), now or time.time())).lastrowid
     store.audit("proposed", id=n, kind=kind, payload=payload)
-    return n, f"🔸 Request {n}: {text}\nTo approve: yes {n}\nTo reject: no {n}"
+    return n, f"Request {n}: {text}\nReply yes {n} or no {n}"
 
 
 async def ask(db, kind: str, payload: dict) -> None:
@@ -230,13 +230,29 @@ def _execute(db, n: int, kind: str, payload: dict, execute: Callable, label: str
         result = execute(n, kind, payload)
     except OsaTimeout as e:
         _set(db, n, "unknown", str(e))
-        return f"❓ {label}: {e} The change can be complete or not. Check it before you ask again."
+        return f"{label} is not sure: {e} The change can be complete or not. Check it before you ask again."
     except Exception as e:
         detail = str(e) if isinstance(e, UserError) else type(e).__name__
         _set(db, n, "failed", detail)
-        return f"❌ {label} failed: {detail}"
+        return f"{label} failed: {detail}"
     _set(db, n, "done", result)
-    return f"✅ {label}: {result}"
+    return f"Done: {result}"
+
+
+def _short(kind: str, text: str) -> str:
+    """What I see of a change that did not need approval. The log has all of it."""
+    if kind in ("create_file", "send_mail"):  # I can open the file or the email
+        return ""
+    lines = text.split("\n")[1 if kind == "edit_file" else 0:]
+    if kind == "edit_file":
+        lines = [x for x in lines if x[:1] in "+-" and x[:3] not in ("+++", "---")]
+    if kind == "create_event":
+        lines = [lines[0].removeprefix("NEW EVENT "), lines[1], *(x for x in lines[2:3] if x != "Place: -")]
+        # "Sat 2026-12-26 12:00 to Sat 2026-12-26 13:00" is "Sat Dec 26 12:00 to 13:00"
+        lines[1] = re.sub(r"^(\w+ [\d-]+) ([\d:]+) to \1 ", r"\1 \2 to ", lines[1])
+        lines[1] = re.sub(r"\d{4}-\d\d-\d\d", lambda m: f"{when(m[0]):%b %-d}", lines[1])
+    out = "\n".join(lines[:6])[:300]
+    return "\n" + out + ("\n..." if len(lines) > 6 or len("\n".join(lines[:6])) > 300 else "")
 
 
 def run_now(db, kind: str, payload: dict, execute: Callable[[int, str, dict], str],
@@ -253,4 +269,4 @@ def run_now(db, kind: str, payload: dict, execute: Callable[[int, str, dict], st
                    (kind, data, now)).lastrowid
     store.audit("direct", id=n, kind=kind, payload=payload)
     result = _execute(db, n, kind, payload, execute, f"Change {n}")
-    return result, f"{result}\n{text}"
+    return result, f"{result}{_short(kind, text)}"

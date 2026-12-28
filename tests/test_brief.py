@@ -14,7 +14,7 @@ from agent.store import UserError
 
 LAUNCHD = Path(__file__).parents[1] / "launchd"
 
-SHORT = "☀️ Your daily brief is in your email."
+SHORT = "Your daily brief is in your email."
 
 
 def mailbox(monkeypatch, error=None):

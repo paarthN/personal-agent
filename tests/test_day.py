@@ -125,7 +125,7 @@ def test_commands_work_during_a_slow_answer(db, monkeypatch):
         while await core.step(db, answer):
             pass
     asyncio.run(main())
-    assert "Paused" in outbox(db)[2] and outbox(db)[3] == "Stopped.\n\nchanged a file"
+    assert "Paused" in outbox(db)[2] and outbox(db)[3] == "Stopped.\nchanged a file"
     assert len(outbox(db)) == 6  # one reply for each text
 
 

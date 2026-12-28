@@ -1,6 +1,6 @@
 import pytest
 
-from agent import bridge, connector, contacts, messages, osa, store
+from agent import bridge, connector, contacts, messages, newmail, osa, store
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +18,7 @@ def safe_home(tmp_path, monkeypatch):
     monkeypatch.setattr(osa.subprocess, "run", no_osascript)
     monkeypatch.setattr(bridge, "CHAT_DB", tmp_path / "chat.db")
     monkeypatch.setattr(messages, "WHATSAPP_DB", tmp_path / "whatsapp.db")
+    monkeypatch.setattr(newmail, "ROOT", tmp_path / "mail")
     monkeypatch.setattr(messages, "recent", lambda since: [])
     monkeypatch.setattr(contacts, "everyone", lambda: [])
     monkeypatch.setattr(bridge, "ATTACHMENTS", tmp_path / "messages")

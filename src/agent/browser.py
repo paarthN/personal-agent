@@ -50,7 +50,7 @@ ACT_TIMEOUT = 45 * 60
 ACT_ACTIONS = 80
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-SYSTEM_ACT = f"""You do one task for the user on websites with a browser, for example a booking, an order or a form. Then you answer in plain text with the result: what is booked or sent, the date, the price and the confirmation number, if the page shows them.
+SYSTEM_ACT = f"""You do one task for the user on websites with a browser, for example a booking, an order or a form. Then you answer in plain text, in 3 short lines at most and without emojis, with the result: what is booked or sent, the date, the price and the confirmation number, if the page shows them.
 
 - Each action returns the page as an outline. Use the [ref=...] ids of the newest outline. A long page has parts: read_page gets the others.
 - If you have no start address, open the site that the task names.
@@ -611,7 +611,7 @@ async def start(db, task: str, url: str = "", run: Callable = query, make_browse
             reply = str(e) if isinstance(e, UserError) else f"Error: {type(e).__name__}. The website task did not finish."
         # The reply contains page text, so it must not go in the note, which the model trusts.
         store.note(db, "A website task ended. The user has its result. Find it with search_chats.")
-        store.push(db, f"🌐 {reply}\n(Website task: {task[:100]})", "web_job", "")
+        store.push(db, f"{reply}\n(Website task: {task[:60]})", "web_job", "")
     _job = asyncio.create_task(job())
     return "The task runs now. The app sends the result, and asks the user before each submit. Do not wait for it."
 
@@ -625,7 +625,7 @@ def recover(db) -> None:
     """At start: a task that ran at the crash is gone. Its page is gone too, so its numbers must not work."""
     db.execute("UPDATE requests SET state = 'expired' WHERE kind IN ('web_submit', 'app_change') AND state = 'pending'")
     if task := store.get_setting(db, "web_job"):
-        store.push(db, f"🌐 The agent restarted during this website task: {task[:300]}\nIf you approved a submit, "
+        store.push(db, f"The agent restarted during this website task: {task[:300]}\nIf you approved a submit, "
                        "check the site. Then ask again.", "web_job", "")
 
 

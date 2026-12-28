@@ -109,7 +109,7 @@ def test_text_is_sent_only_after_yes_and_is_checked(phone, db, monkeypatch):
     assert "sent to Ann Lee" in text(db, "yes 1") and calls == [("chat", "any;-;+15555550111", "Yes, 7 pm")]
     assert "I did nothing" in text(db, "yes 1") and len(calls) == 1
     call(ctx, "propose_text", to="whatsapp:15550122@s.whatsapp.net", text="I'm late & sorry")
-    assert "✅" in text(db, "yes 2") and calls[1] == ("whatsapp://send?phone=15550122&text=I%27m%20late%20%26%20sorry",)
+    assert "Done" in text(db, "yes 2") and calls[1] == ("whatsapp://send?phone=15550122&text=I%27m%20late%20%26%20sorry",)
     for i, (body, end) in enumerate((("bad", "failed"), ("lost", "unknown")), 3):
         call(ctx, "propose_text", to="(555) 555-0111", text=body)
         text(db, f"yes {i}")

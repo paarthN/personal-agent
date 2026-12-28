@@ -59,7 +59,7 @@ async def compose(ctx: tools.Context, now: datetime, run: Callable = query) -> s
     today = [f"- {todo._text(r)}" for r in todo.open_rows(ctx.db) if r["due"] and r["due"][:10] <= f"{now:%Y-%m-%d}"]
     blocks = [f"- {x}" for x in plan.lines(ctx.db, now)] or ["- None"]
     extra = await _extra(ctx, now)
-    return "\n".join([f"☀️ Brief for {now:%A %Y-%m-%d}", "", "Events today:", *events, "",
+    return "\n".join([f"Brief for {now:%A %Y-%m-%d}", "", "Events today:", *events, "",
                       "Plan for your to-dos:", *blocks, "",
                       "Important unread mail:", *mails, "", "To do today:", *(today or ["- None"]), "", *extra, "Open requests:", *requests])
 
@@ -99,7 +99,7 @@ async def send(db, now: datetime, run: Callable = query) -> None:
     try:
         await asyncio.to_thread(_email, text, f"Daily brief, {now:%A %Y-%m-%d}")
         store.audit("brief_email", state="sent")
-        reply = "☀️ Your daily brief is in your email."
+        reply = "Your daily brief is in your email."
     except Exception as e:
         store.audit("brief_email", state="failed or unknown", detail=str(e) if isinstance(e, UserError) else type(e).__name__)
         reply = text

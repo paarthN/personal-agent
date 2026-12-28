@@ -103,7 +103,7 @@ async def put(db, items: list[dict], now: datetime, cal=calendars) -> str:
         for row, start, minutes in new:
             db.execute("UPDATE todos SET minutes = ? WHERE id = ?", (minutes, row["id"]))
             _set(db, row["id"], start)
-    return "\n".join(["🗓 Plan", *(todo._text(todo._get(db, r["id"])) for r, _, _ in
+    return "\n".join(["Plan:", *(todo._text(todo._get(db, r["id"])) for r, _, _ in
                                    sorted(new, key=lambda x: (x[1] is None, x[1] or now)))])
 
 
@@ -157,7 +157,7 @@ def fire(db, now: datetime) -> None:
             db.execute("UPDATE todos SET plan_started = 1 WHERE id = ?", (r["id"],))
             store.set_setting(db, "reminded", json.dumps([r["id"]]))
             store.note(db, f"The app told the user that the planned time of to-do {r['id']} starts.")
-            store.add_out(db, f"▶️ Now, until {_end(r):%H:%M}: {r['text']}\nWhen you finish, reply: done {r['id']}")
+            store.add_out(db, f"Now, until {_end(r):%H:%M}: {r['text']}\nWhen you finish, reply: done {r['id']}")
 
 
 def _late(db, now: datetime) -> list:
@@ -174,9 +174,9 @@ async def tidy(db, now: datetime, events: list[dict] | None) -> None:
         a, b = when(r["plan_at"]), _end(r)
         hit = [e for e in events or [] if not e["all_day"] and when(e["start"]) < b and a < when(e["end"])]
         if r["id"] in late:
-            why = f"⏱ Time is up: {r['text']}\nIf you finished, reply: done {r['id']}\nIf not: "
+            why = f"Time is up: {r['text']}\nIf you finished, reply: done {r['id']}\nIf not: "
         elif hit and not r["plan_started"]:
-            why = f"🔁 {hit[0]['title']} ({when(hit[0]['start']):%H:%M}) is now at the time of: {r['text']}\n"
+            why = f"{hit[0]['title']} ({when(hit[0]['start']):%H:%M}) is now at the time of: {r['text']}\n"
         else:
             continue
         moves = r["moves"] + 1

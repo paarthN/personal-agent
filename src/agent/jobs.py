@@ -14,11 +14,11 @@ MAX_TASK = 4000
 TIMEOUT = 60 * 60
 TURNS = 150
 # A job cannot start more work: one text from me must not become an endless chain.
-NOT_IN_JOBS = {"start_job", "list_jobs", "stop_job", "create_schedule", "do_on_website"}
+NOT_IN_JOBS = {"start_job", "list_jobs", "stop_job", "create_schedule", "do_on_website", "add_watch"}
 
 EXTRA = """
 This message is a background task that the user asked for. You cannot ask the user a question. Work until the full task is done, with as many tool calls as necessary, and check important facts in more than one source.
-Your answer goes to the user as a text message, so give the result first and write 1500 characters at most. If the user needs more detail, also save the full result with create_file as reports/<short-name>.md and name the file in the answer. Say what you could not do.
+Your answer goes to the user as a text message, so give the result first, in 500 characters at most, with short lines, no Markdown and no emojis. If there is more that the user needs, save the full result with create_file as reports/<short-name>.md and name the file in the answer. Say what you could not do.
 In this task, use_app can also change things in connected apps. The user approves each change, so make as few changes as possible, each one complete.
 """
 
@@ -63,7 +63,7 @@ async def _job(db, n: int, task: str, sources: set[str], run: Callable) -> None:
         reply = str(e) if isinstance(e, UserError) else f"Error: {type(e).__name__}. I did not finish this job."
     finally:
         _running.pop(n, None)
-    text = "\n\n".join([f"🧵 {reply}", *ctx.notes, f"(Job {n}: {task[:100]})"])
+    text = "\n".join([reply, *ctx.notes, f"(Job {n}: {task[:60]})"])
     db.execute("BEGIN IMMEDIATE")
     with db:
         db.execute("UPDATE jobs SET state = ? WHERE id = ?", (state, n))
@@ -107,5 +107,5 @@ def recover(db) -> None:
         db.execute("BEGIN IMMEDIATE")
         with db:
             db.execute("UPDATE jobs SET state = 'failed' WHERE id = ?", (r["id"],))
-            store.add_out(db, f"🧵 The agent restarted during job {r['id']}, so it did not finish: {r['task'][:300]}\n"
+            store.add_out(db, f"The agent restarted during job {r['id']}, so it did not finish: {r['task'][:300]}\n"
                               "Ask again if you still need it.")

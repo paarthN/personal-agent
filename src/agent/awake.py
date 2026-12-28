@@ -36,6 +36,6 @@ async def loop(db) -> None:
             holder.terminate()
             holder.wait()
             holder = None
-            store.add_out(db, f"🔋 The battery is below {FLOOR}%, so this Mac can sleep now. "
+            store.add_out(db, f"The battery is below {FLOOR}%, so this Mac can sleep now. "
                               "Reminders can be late until you connect the power.")
         await asyncio.sleep(EVERY)
