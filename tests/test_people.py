@@ -147,6 +147,19 @@ def test_my_promises_and_plans_in_texts(phone, db):
     assert "You promised this to Ann Lee" in outbox(db)[0] and "Want it in your calendar?" in outbox(db)[1]
 
 
+def test_no_promise_is_lost_after_a_long_sleep(db):
+    def line(chat, n, me, text):
+        return {"id": f"c{chat}", "name": f"F{chat}", "me": me, "from": "me", "at": NOW.timestamp() - 5000 + n, "text": text}
+    rows = [line(0, 0, True, "old"), line(0, 100, True, "first promise"), *(line(0, 101 + n, False, "chatter") for n in range(40)),
+            *(line(c, 100, True, f"promise {c}") for c in range(1, 20))]
+    store.set_setting(db, "texts_at", str(NOW.timestamp() - 4950))
+    seen = []
+    reply = json.dumps([{"n": 1, "kind": "todo", "text": "Do it"}])
+    asyncio.run(watch.check_texts(db, NOW, SimpleNamespace(recent=lambda since: rows), fake_claude(result=reply, seen=seen)))
+    sent = "".join(prompt for prompt, *_ in seen)
+    assert len(seen) == 3 and "first promise" in sent and all(f'"promise {c}"' in sent for c in range(1, 20))
+
+
 def test_person_card_and_guest_brief(phone, db):
     phone.add(1, "See you Friday")
     memory.save("Ann Lee is my lab partner", "my texts", "person")
